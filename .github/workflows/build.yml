@@ -24,6 +24,11 @@ on:
         required: true
         default: '1.0'
         type: string
+      android_version:
+        description: 'Android version (must match versionName in AndroidManifest.xml)'
+        required: true
+        default: '1.1'
+        type: string
 
 permissions:
   contents: read
@@ -131,6 +136,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
+      IGARECK_VERSION: ${{ inputs.android_version }}
       ANDROID_PLATFORM_API: '35'
       ANDROID_BUILD_TOOLS_VERSION: '35.0.0'
       ANDROID_NDK_VERSION: '28.2.13676358'
@@ -140,20 +146,63 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check Android source version
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          from xml.etree import ElementTree
+
+          manifest = "android/app/src/main/AndroidManifest.xml"
+          version = ElementTree.parse(manifest).getroot().get(
+              "{http://schemas.android.com/apk/res/android}versionName"
+          )
+          requested = os.environ["IGARECK_VERSION"]
+          if not version or requested != version:
+              raise SystemExit(
+                  f"Requested Android version {requested!r} does not match "
+                  f"versionName {version!r} in {manifest}."
+              )
+          print(f"Building Android {version}")
+          PY
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
       - name: Install Android SDK packages
         shell: bash
         run: |
-          sdkmanager --sdk_root="$ANDROID_HOME" --install \
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$RUNNER_TEMP/android-sdk}}"
+          mkdir -p "$sdk_root"
+
+          # Pin a Command-line Tools release that provides sdkmanager.
+          tools_dir="$(mktemp -d "$RUNNER_TEMP/android-sdk-tools.XXXXXX")"
+          tools_zip="$tools_dir/command-line-tools.zip"
+          curl --fail --location --silent --show-error --retry 3 --connect-timeout 20 \
+            "https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip" \
+            --output "$tools_zip"
+          printf '%s  %s\n' '7ec965280a073311c339e571cd5de778b9975026cfcbe79f2b1cdcb1e15317ee' "$tools_zip" \
+            | sha256sum --check -
+          unzip -q "$tools_zip" -d "$tools_dir"
+          rm -- "$tools_zip"
+          sdkmanager="$tools_dir/cmdline-tools/bin/sdkmanager"
+
+          "$sdkmanager" --sdk_root="$sdk_root" --licenses < <(yes 2>/dev/null) >/dev/null
+          "$sdkmanager" --sdk_root="$sdk_root" --install \
             "platforms;android-$ANDROID_PLATFORM_API" \
             "build-tools;$ANDROID_BUILD_TOOLS_VERSION" \
             "ndk;$ANDROID_NDK_VERSION"
+          printf 'ANDROID_HOME=%s\n' "$sdk_root" >> "$GITHUB_ENV"
 
       - name: Build and verify unsigned APK
         shell: bash
         env:
           IGARECK_UNSIGNED_ONLY: '1'
         run: |
-          export IGARECK_JAVA_HOME="$JAVA_HOME_21_X64"
+          export IGARECK_JAVA_HOME="$JAVA_HOME"
           export IGARECK_ANDROID_JAR="$ANDROID_HOME/platforms/android-$ANDROID_PLATFORM_API/android.jar"
           export IGARECK_BUILD_TOOLS="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION"
           export IGARECK_NDK="$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION"
@@ -162,8 +211,8 @@ jobs:
       - name: Upload unsigned Android APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Igareck-Android-11-Universal-unsigned
-          path: android/dist/Igareck_AntiDPI_v1.1_Android_11+_Universal.unsigned.apk
+          name: Igareck-Android-11-Universal-v${{ inputs.android_version }}-unsigned
+          path: android/dist/Igareck_AntiDPI_v${{ inputs.android_version }}_Android_11+_Universal.unsigned.apk
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
