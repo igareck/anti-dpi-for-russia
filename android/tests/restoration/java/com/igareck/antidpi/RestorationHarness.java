@@ -53,7 +53,11 @@ public final class RestorationHarness {
  RestorationService fg=new RestorationService();int mode=fg.onStartCommand(new Intent(c,RestorationService.class).putExtra("origin","boot"),0,4);check(mode==2&&fg.calls.contains("foreground"),"Boot recovery was not promptly promoted/not-sticky");await(()->fg.calls.contains("stop-result"));check(!Handler.delayed.values().contains(120000L),"Completed foreground attempt retained timeout");fg.onDestroy();
  PacketBridge.alive=false;
  int beforeUsb=PacketBridge.launches;
- ServiceRestoration.usbConfigurationChanged();
+ ServiceRestoration.usbConfigurationChanged(true);
+ check(ServiceRestoration.usbSettling(),"Disconnected USB debug-off skipped the quiet window");
+ SystemClock.offset+=6500;
+ check(!ServiceRestoration.usbSettling(),"Disconnected USB debug-off used the general USB window");
+ ServiceRestoration.usbConfigurationChanged(false);
  CountDownLatch usbReady=new CountDownLatch(1);
  check(ServiceRestoration.begin(c,"fixture_usb",r->usbReady.countDown())!=null,"USB fixture did not start");
  await(()->ServiceRestoration.describe(c).contains("завершение настройки USB"));
@@ -61,12 +65,12 @@ public final class RestorationHarness {
  Context.cm.wifi=false;
  check(usbReady.await(2,TimeUnit.SECONDS)&&PacketBridge.launches==beforeUsb,"Wi-Fi loss during USB settling started ADB");
  Context.cm.wifi=true;
- ServiceRestoration.usbConfigurationChanged();
+ ServiceRestoration.usbConfigurationChanged(false);
  CountDownLatch usbStable=new CountDownLatch(1);
  check(ServiceRestoration.begin(c,"fixture_usb_stable",r->usbStable.countDown())!=null,"Stable USB fixture did not start");
  await(()->ServiceRestoration.describe(c).contains("завершение настройки USB"));
  SystemClock.offset+=7000;
- ServiceRestoration.usbConfigurationChanged();
+ ServiceRestoration.usbConfigurationChanged(false);
  SystemClock.offset+=6000;
  check(ServiceRestoration.usbSettling()&&PacketBridge.launches==beforeUsb,"A later USB event failed to reset the quiet window");
  SystemClock.offset+=7000;

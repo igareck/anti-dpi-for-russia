@@ -1,6 +1,6 @@
 # Сторонние компоненты и лицензии — Igareck AntiDPI для Android
 
-Igareck AntiDPI для Android v1.0. Copyright © 2026 Igor Krauch (github.com/igareck).
+Igareck AntiDPI для Android v1.1. Copyright © 2026 Igor Krauch (github.com/igareck).
 Приложение для Android, интеграция каталога стратегий и адаптеры TAP/SOCKS
 распространяются по лицензии [GPL-3.0-or-later](LICENSE).
 Оформление проекта включает значок приложения, круглую кнопку
@@ -8,7 +8,7 @@ Igareck AntiDPI для Android v1.0. Copyright © 2026 Igor Krauch (github.com/i
 и инструкции доступны на русском и английском языках.
 
 Уведомления и полные тексты лицензий доступны в разделе «Логи и лицензии».
-Архив соответствующих исходников приложен к APK на [странице релиза v1.2](https://github.com/igareck/anti-dpi-for-russia/releases/tag/v1.2).
+Архив соответствующих исходников приложен к APK на [странице релиза v1.3](https://github.com/igareck/anti-dpi-for-russia/releases/tag/v1.3).
 Порядок сборки приложения и нативных библиотек описан в [BUILDING.md](BUILDING.md).
 
 ## Сетевой движок и каталог стратегий

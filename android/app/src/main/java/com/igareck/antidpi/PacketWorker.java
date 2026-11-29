@@ -7,6 +7,7 @@ import android.content.Context;
 import android.os.*;
 import android.os.Process;
 import java.lang.reflect.Method;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.json.*;
 
 /** Shell app_process independent of Shizuku's user-service record and process group. */
@@ -41,12 +42,13 @@ public final class PacketWorker {
    phase="engine";
    final NativePacketService service=new NativePacketService(context,true,capability);final IBinder owner=new Binder();
    ActivationPermission.grantToOwnApp(context,appUid);
+   final AtomicInteger usbDebugging=UsbDebugging.observe(context);
    String epoch=new JSONObject(service.status()).getString("service_epoch");
    phase="channel";WorkerChannel.Server server=new WorkerChannel.Server(capability,epoch,new WorkerChannel.Endpoint(){
     public String call(String op,JSONObject a)throws Exception{
      switch(op){
       case "uid":return Integer.toString(service.getUid());
-      case "status":return service.status();
+      case "status":return new JSONObject(service.status()).put("usb_debugging_enabled",UsbDebugging.current(usbDebugging)).toString();
       case "logs":return service.drainLogs();
       case "metrics":return service.snapshotMetrics();
       case "stop":return service.stopProxy(a.getString("instance"));

@@ -12,7 +12,7 @@ import org.json.JSONObject;
 final class ServiceRestoration {
  static final int RETRY_JOB=9401, WATCH_JOB=9402;
  static final long RETRY_DELAY=60000, ATTEMPT_LIMIT=120000;
- private static final long USB_QUIET_MS=12000;
+ private static final long USB_QUIET_MS=12000, USB_ADB_OFF_QUIET_MS=6000;
  private static volatile long usbQuietUntil;
  private static final Object LOCK=new Object();
  private static final ExecutorService WORK=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"service-restoration");t.setDaemon(true);return t;});
@@ -31,7 +31,10 @@ final class ServiceRestoration {
  static boolean launchReady(Context c){
   return EmbeddedAdb.paired()&&EmbeddedAdb.networkReady(c);
  }
- static void usbConfigurationChanged(){usbQuietUntil=SystemClock.elapsedRealtime()+USB_QUIET_MS;}
+ static void usbConfigurationChanged(boolean unpluggedAdbOff){
+  long quiet=unpluggedAdbOff?USB_ADB_OFF_QUIET_MS:USB_QUIET_MS;
+  usbQuietUntil=SystemClock.elapsedRealtime()+quiet;
+ }
  private static long usbDelay(){return Math.max(0,usbQuietUntil-SystemClock.elapsedRealtime());}
  static boolean usbSettling(){return usbDelay()>0;}
  static void initialize(Context c){
@@ -161,6 +164,9 @@ final class ServiceRestoration {
   if(state.equals("Сетевой модуль активен"))return "Автовосстановление включено · сетевой модуль недоступен.";
   return "Автовосстановление включено · "+state+(reason.isEmpty()?"":". "+reason);
  }
- static String snapshot(Context c){try{return new JSONObject().put("enabled",AutoActivation.restoreEnabled(c)).put("paused",AutoActivation.restorePaused(c)).put("established",AutoActivation.established(c)).put("state",state).put("reason",reason).put("origin",lastOrigin).put("attempts_this_process",attempts).put("last_attempt_unix_ms",lastAt).put("attempt_running",current!=null).put("restores_strategies",false).toString();}catch(Exception e){return "{}";}}
+ static String snapshot(Context c){try{
+  String snapshotState=state;
+  if(snapshotState.equals("Сетевой модуль активен")&&!PacketBridge.hasActiveWorker())snapshotState="Сетевой модуль недоступен";
+  return new JSONObject().put("enabled",AutoActivation.restoreEnabled(c)).put("paused",AutoActivation.restorePaused(c)).put("established",AutoActivation.established(c)).put("state",snapshotState).put("reason",reason).put("origin",lastOrigin).put("attempts_this_process",attempts).put("last_attempt_unix_ms",lastAt).put("attempt_running",current!=null).put("restores_strategies",false).toString();}catch(Exception e){return "{}";}}
  private ServiceRestoration(){}
 }

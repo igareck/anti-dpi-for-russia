@@ -57,6 +57,6 @@
   "project_url": "https://github.com/igareck/anti-dpi-for-russia",
   "target_sdk": 35,
   "usb_content_authority": "com.igareck.antidpi.usb",
-  "version": "1.0",
-  "version_code": 49
+  "version": "1.1",
+  "version_code": 59
 }

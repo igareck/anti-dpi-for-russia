@@ -4,8 +4,8 @@
     "armeabi-v7a",
     "x86_64"
   ],
-  "apk_name": "Igareck_AntiDPI_v1.0_Android_11+_Universal.apk",
-  "apk_sha256": "11b2c54d385b5da10c3def520372fa29a04be0709742f407c195c5a09cc540b6",
+  "apk_name": "Igareck_AntiDPI_v1.1_Android_11+_Universal.apk",
+  "apk_sha256": "1867d93c50fa374b9670ed4227fa1ef34073f248286063589a54f89c8666b3b2",
   "application_id": "com.igareck.antidpi",
   "build_tools": {
     "build_tools": "35.0.0",
@@ -27,5 +27,5 @@
   },
   "signer_certificate_sha256": "bd300081280d1071a73131596e48499eddfe6b901e309cc30b7edb0732b605d4",
   "target_android_api": 35,
-  "version": "1.0"
+  "version": "1.1"
 }

@@ -39,11 +39,30 @@ import java.io.IOException;
 import java.net.NetworkInterface;
 import java.util.Enumeration;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.Objects;
 import org.json.JSONObject;
 import org.json.JSONArray;
 
 
 final class TapSession {
+    private static final long ETHERNET_SELECTION_MS=5000, ETHERNET_REMOVAL_MS=1500;
+
+    private static final class EthernetSelection {
+        private String name;
+
+        synchronized String current() { return name; }
+
+        synchronized void update(String name) {
+            this.name = name;
+            notifyAll();
+        }
+
+        synchronized void awaitChange(String previous, long millis) throws InterruptedException {
+            if (Objects.equals(name, previous)) wait(millis);
+        }
+    }
+
+    private EthernetSelection ethernetSelection;
     interface Observer { void checkpoint(String tap,boolean visibilityRequested)throws Exception; }
     interface InterfaceInventory { String[] names()throws Exception; }
     private InterfaceInventory inventory=TapSession::interfaceNames;
@@ -78,10 +97,10 @@ final class TapSession {
     private final int ownerUid;
     private long tcpTimestamp;
     private int discovers, requests, frames, dhcpPackets;
-    private static class SetupTimeout extends IOException {
-        SetupTimeout(String message){super(message);}
+    private static class RetryableSetupException extends IOException {
+        RetryableSetupException(String message){super(message);}
     }
-    private static final class DhcpTimeout extends SetupTimeout {
+    private static final class DhcpTimeout extends RetryableSetupException {
         DhcpTimeout(String phase){super("DHCP "+phase+" timeout: локальный TAP не получил ответ Android; проверка сайта ещё не началась");}
     }
 
@@ -105,7 +124,7 @@ final class TapSession {
     private void await(CountDownLatch latch,int milliseconds,String error)throws Exception {
         long until=SystemClock.elapsedRealtime()+milliseconds;
         while(!latch.await(100,TimeUnit.MILLISECONDS)){
-            checkCancelled();if(SystemClock.elapsedRealtime()>=until)throw new SetupTimeout(error+"; Android не подтвердил подготовку локального TAP, проверка сайта ещё не началась");
+            checkCancelled();if(SystemClock.elapsedRealtime()>=until)throw new RetryableSetupException(error+"; Android не подтвердил подготовку локального TAP, проверка сайта ещё не началась");
         }
         checkCancelled();
     }
@@ -159,7 +178,7 @@ final class TapSession {
                     step("CHECK_OWN_TETHERING");recordTetheringState();
                     step("DHCP_AND_ARP");provisionClient();
                     attempts.put(attemptReport(attempt,"ready"));break;
-                }catch(SetupTimeout e){
+                }catch(RetryableSetupException e){
                     attempts.put(attemptReport(attempt,e.getMessage()));String previous=tapName;
                     cleanupAll();boolean clean;
                     synchronized(reportLock){clean=report.optBoolean("cleanup_ok",false);}
@@ -305,8 +324,8 @@ final class TapSession {
 
             Class<?> callbackClass = Class.forName("android.net.EthernetManager$TetheredInterfaceCallback");
 
-            CountDownLatch latch = new CountDownLatch(1);
-            String[] availableIface = new String[1];
+            EthernetSelection selection = new EthernetSelection();
+            ethernetSelection = selection;
 
             tetheredInterfaceCallback = Proxy.newProxyInstance(
                     TapSession.class.getClassLoader(),
@@ -314,12 +333,11 @@ final class TapSession {
                     (proxy, method, args) -> {
                         switch (method.getName()) {
                             case "onAvailable":
-                                availableIface[0] = (String) args[0];
-                                latch.countDown();
+                                selection.update((String) args[0]);
                                 return null;
 
                             case "onUnavailable":
-                                latch.countDown();
+                                selection.update(null);
                                 return null;
 
                             default:
@@ -331,11 +349,7 @@ final class TapSession {
                     .getMethod("requestTetheredInterface", Executor.class, callbackClass)
                     .invoke(ethernetManager, (Executor) Runnable::run, tetheredInterfaceCallback);
 
-            await(latch,5000,"Timed out waiting for tethered interface");
-
-            if (!tapName.equals(availableIface[0])) {
-                throw new IllegalStateException("Expected " + tapName + ", got " + availableIface[0]);
-            }
+            waitForOwnEthernet(selection);
 
         } finally {
             Binder.restoreCallingIdentity(identity);
@@ -626,16 +640,66 @@ final class TapSession {
         try{action.run();results.put(new JSONObject().put("operation",name).put("ok",true));return true;}
         catch(Throwable e){try{results.put(new JSONObject().put("operation",name).put("ok",false).put("error",unwrap(e).toString()));}catch(Exception ignored){}return false;}
     }
+    private void waitForOwnEthernet(EthernetSelection selection) throws Exception {
+        long until = Math.min(deadline, SystemClock.elapsedRealtime() + ETHERNET_SELECTION_MS);
+        String stale = null;
+        while (true) {
+            checkCancelled();
+            String reported = selection.current();
+            if (tapName.equals(reported)) return;
+            if (reported != null) {
+                if (!reported.matches("testtap[0-9]+") || interfaceExists(reported))
+                    throw new IllegalStateException("Expected " + tapName + ", got " + reported);
+                if (!reported.equals(stale)) {
+                    put("ethernet_stale_interface", reported);
+                    stale = reported;
+                }
+            }
+            long remaining = until - SystemClock.elapsedRealtime();
+            if (remaining <= 0) {
+                if (stale != null)
+                    throw new RetryableSetupException("Android reported stale TAP " + stale + " while waiting for " + tapName);
+                throw new RetryableSetupException("Timed out waiting for tethered interface; Android не подтвердил подготовку локального TAP, проверка сайта ещё не началась");
+            }
+            selection.awaitChange(reported, Math.min(100, remaining));
+        }
+    }
+
+    private void waitForEthernetRemoval(EthernetSelection selection, String name) {
+        long until = SystemClock.elapsedRealtime() + ETHERNET_REMOVAL_MS;
+        try {
+            while (name.equals(selection.current())) {
+                long remaining = until - SystemClock.elapsedRealtime();
+                if (remaining <= 0) {
+                    put("ethernet_removal_callback", "timeout");
+                    return;
+                }
+                selection.awaitChange(name, remaining);
+            }
+            put("ethernet_removal_callback", "confirmed");
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            put("ethernet_removal_callback", "interrupted");
+        }
+    }
+
     private synchronized void cleanupAll() {
         long identity=Binder.clearCallingIdentity();JSONArray results=new JSONArray();
         try {
             if(tetherRequested&&tetheringManager!=null&&
                 cleanupStep(results,"stop_own_ethernet_tethering",()->tetheringManager.getClass().getMethod("stopTethering",int.class).invoke(tetheringManager,TETHERING_ETHERNET)))tetherRequested=false;
-            if(tetheredInterfaceRequest!=null&&
-                cleanupStep(results,"release_own_interface",()->tetheredInterfaceRequest.getClass().getMethod("release").invoke(tetheredInterfaceRequest))){tetheredInterfaceRequest=null;tetheredInterfaceCallback=null;}
+            // Close the TAP while Android still observes its removal. Keep the
+            // request registered while clearing any stale test server selection.
+            EthernetSelection selection=ethernetSelection;
+            boolean waitForRemoval=selection!=null&&tapName!=null&&tapName.equals(selection.current());
+            if(tapFd!=null&&cleanupStep(results,"close_own_tap",()->tapFd.close())){
+                tapFd=null;
+                if(waitForRemoval)waitForEthernetRemoval(selection,tapName);
+            }
             if(testInterfacesIncluded&&ethernetManager!=null&&
                 cleanupStep(results,"restore_test_interface_visibility",()->ethernetManager.getClass().getMethod("setIncludeTestInterfaces",boolean.class).invoke(ethernetManager,false)))testInterfacesIncluded=false;
-            if(tapFd!=null&&cleanupStep(results,"close_own_tap",()->tapFd.close()))tapFd=null;
+            if(tetheredInterfaceRequest!=null&&
+                cleanupStep(results,"release_own_interface",()->tetheredInterfaceRequest.getClass().getMethod("release").invoke(tetheredInterfaceRequest))){tetheredInterfaceRequest=null;tetheredInterfaceCallback=null;ethernetSelection=null;}
             boolean okay=!tetherRequested&&tetheredInterfaceRequest==null&&!testInterfacesIncluded&&tapFd==null;
             for(int i=0;i<results.length();i++)try{if(!results.getJSONObject(i).getBoolean("ok"))okay=false;}catch(Exception e){okay=false;}
             put("cleanup",results);put("cleanup_ok",okay);

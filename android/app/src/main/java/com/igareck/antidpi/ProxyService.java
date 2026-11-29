@@ -14,6 +14,10 @@ import org.json.JSONObject;
 public final class ProxyService extends Service {
     public static final String START="com.igareck.antidpi.START",STOP="com.igareck.antidpi.STOP",YOUTUBE_START="com.igareck.antidpi.YOUTUBE_START",YOUTUBE_STOP="com.igareck.antidpi.YOUTUBE_STOP",DISCORD_START="com.igareck.antidpi.DISCORD_START",DISCORD_STOP="com.igareck.antidpi.DISCORD_STOP";
     public static final String SCAN_START="com.igareck.antidpi.SCAN_START",SCAN_STOP="com.igareck.antidpi.SCAN_STOP";
+    static final String REATTACH="com.igareck.antidpi.REATTACH";
+    private static final long MONITOR_INTERVAL_MS=700,OFFLINE_MONITOR_INTERVAL_MS=5000;
+    private static final String HANDOFF_ACTIVATION_HINT="Верните Wi-Fi и включите беспроводную отладку или запустите модуль по USB. Стратегия восстановится после активации.";
+    private static final String HANDOFF_NOTIFICATION="Ожидается Wi-Fi или запуск по USB";
     private static final String CHANNEL="local_proxy";
     static final String ACTIVATION_REQUIRED="Требуется активация сетевого модуля";
     private static final int NOTICE=1;
@@ -60,7 +64,14 @@ public final class ProxyService extends Service {
     }
     @Override public int onStartCommand(Intent intent,int flags,int startId){
         latestStartId=startId;
-        String action=intent==null?STOP:intent.getAction();
+        String action=intent==null?null:intent.getAction();
+        if(REATTACH.equals(action)){
+            if(!packetOwned&&!runRequested&&!stopRequested&&!TcpStrategyScan.busy()){
+                final long token=++generation;
+                WORKER.execute(()->reattachStrategy(token,startId));
+            }
+            return START_NOT_STICKY;
+        }
         boolean scanStart=SCAN_START.equals(action)||YOUTUBE_START.equals(action)||DISCORD_START.equals(action);
         boolean scanStop=SCAN_STOP.equals(action)||YOUTUBE_STOP.equals(action)||DISCORD_STOP.equals(action);
         if(scanStart||scanStop){
@@ -109,6 +120,49 @@ public final class ProxyService extends Service {
         }
         return START_NOT_STICKY;
     }
+    static void reattachFromUi(Context context){
+        if(instance!=null||!PacketBridge.hasPendingCleanup())return;
+        try{context.startService(new Intent(context,ProxyService.class).setAction(REATTACH));}
+        catch(RuntimeException e){AppLog.line("PACKET_REATTACH","Service unavailable: "+e.getClass().getSimpleName());}
+    }
+
+    private void reattachStrategy(long token,int startId){
+        if(!wanted(token))return;
+        try{
+            if(PacketBridge.hasRequestedStop()){
+                startForeground(NOTICE,notification("Остановка собственного движка…"));
+                if(!wanted(token))return;
+                stopRequested=true;state="Останавливается";
+                stopForUser(token,startId);
+                return;
+            }
+            JSONObject remote=PacketBridge.reattachRunning(()->wanted(token));
+            if(!wanted(token))return;
+            if(remote==null){stopSelfResult(startId);return;}
+            int port=remote.getInt("port");
+            Profiles.validate(port);
+            String profile=remote.getString("profile");
+            Profiles.get(this,profile);
+            String restoredInstance=remote.getString("instance");
+            startForeground(NOTICE,notification(profile+" · 127.0.0.1:"+port));
+            if(!wanted(token))return;
+            activeId=profile;activeBackend="nfqws2";activePort=port;activeInstance=restoredInstance;
+            activeRecipeNumber=remote.optInt("recipe_number");activeRecipeHash=remote.optString("recipe_sha256");
+            activeVerbose=remote.optBoolean("verbose");activeUdp=remote.optBoolean("udp_enabled");
+            activeQuicId=remote.getString("quic_profile");activeQuicHash=remote.optString("quic_recipe_sha256");
+            activeDiscordId=remote.getString("discord_profile");activeDiscordHash=remote.optString("discord_recipe_sha256");
+            packetOwned=true;runRequested=true;
+            if(!wakeLock.isHeld())wakeLock.acquire();
+            running=true;failure="";state="Работает";
+            AppLog.line("PACKET_REATTACH","Reattached to running profile="+profile+"; instance="+restoredInstance);
+            watchPacket(token,restoredInstance,startId);
+        }catch(Exception e){
+            if(!wanted(token))return;
+            AppLog.line("PACKET_REATTACH","Running state unavailable: "+e.getClass().getSimpleName());
+            if(!packetOwned)stopSelfResult(startId);
+        }
+    }
+
     private static WebTarget scanTarget(Intent intent){
         String action=intent.getAction();
         if(YOUTUBE_START.equals(action)||YOUTUBE_STOP.equals(action))return WebTarget.YOUTUBE;
@@ -167,7 +221,10 @@ public final class ProxyService extends Service {
             packetOwned=true;
             AppLog.line("START","profile="+profile.id+"; backend=nfqws2; port="+port+"; verbose="+verbose+"; udp="+udp+"; quic="+quic+"; discord="+discord);
             JSONObject remote=PacketBridge.start(profile.id,port,verbose,udp,quic,discord,()->wanted(token));
-            if(!wanted(token)){stopChild();return;}
+            if(!wanted(token)){
+                if(!destroyed||stopRequested)stopChild();
+                return;
+            }
             Diagnostics.handshake(port);activeId=profile.id;activeBackend="nfqws2";activePort=port;
             activeInstance=remote.getString("instance");activeRecipeNumber=profile.recipeNumber;activeRecipeHash=profile.recipeHash;
             activeVerbose=verbose;activeUdp=udp;activeQuicId=quic;activeQuicHash=udp?QuicProfiles.hash(quic):"";activeDiscordId=discord;activeDiscordHash=udp?DiscordProfiles.hash(discord):"";
@@ -176,27 +233,35 @@ public final class ProxyService extends Service {
             AppLog.line("READY","profile="+id+"; backend=nfqws2; instance="+activeInstance+"; udp="+udp+"; quic="+quic+"; discord="+discord+"; ADB UID 2000; TAP; own SOCKS confirmed");
             watchPacket(token,activeInstance,startId);
         }catch(Exception e){if(wanted(token)){
-            if(restoring&&runRequested&&!stopRequested&&!PacketBridge.permitted()){
-                running=false;state="Восстановление ожидает активации";failure="Связь снова потеряна. Запрос работы сохранён; Стоп отменит его.";
+            boolean needsActivation=activationNeedsWifiOrUsb();
+            if(restoring&&restoreWanted(token)&&(!PacketBridge.permitted()||needsActivation)){
+                running=false;state="Восстановление ожидает активации";
+                failure=needsActivation?HANDOFF_ACTIVATION_HINT:"Связь снова потеряна. Запрос работы сохранён; Стоп отменит его.";
                 AppLog.line("PACKET_RESTORE_WAIT","Broker lost during restore start; resource ownership retained: "+e.getClass().getSimpleName());
             }
-            else if(!restoring&&e instanceof PacketBridge.CleanupPendingException&&restoreWanted(token)){
+            else if(!restoring&&restoreWanted(token)
+                &&(e instanceof PacketBridge.CleanupPendingException||needsActivation&&PacketBridge.hasPendingCleanup())){
                 recoverAndStart(token,activeInstance,startId,id,port,verbose,udp,quic,discord);
             }
             else if(!replacing&&packetOwned&&running){state="Работает";failure=e.getMessage();watchPacket(token,activeInstance,startId);}
             else fail(e.getMessage(),e,startId);
         }}
     }
+    private static boolean activationNeedsWifiOrUsb(){
+        return !PacketBridge.hasActiveWorker()&&!EmbeddedAdb.wifiConnected();
+    }
     private boolean watchesPacket(long token,String owned){return wanted(token)&&packetOwned&&runRequested&&!stopRequested&&owned.equals(activeInstance);}
     private void watchPacket(long token,String owned,int startId){
         Thread monitor=new Thread(()->{
-            String previous="";long unavailableSince=-1;
+            String previous="";
+            long unavailableSince=-1,interval=MONITOR_INTERVAL_MS;
+            Boolean waitingForActivation=null;
             while(watchesPacket(token,owned)){
                 try{
-                    Thread.sleep(700);if(!watchesPacket(token,owned))return;
+                    Thread.sleep(interval);if(!watchesPacket(token,owned))return;
                     boolean prolonged=unavailableSince>=0&&SystemClock.elapsedRealtime()-unavailableSince>=6000;
                     JSONObject remote=PacketBridge.refresh(prolonged,()->watchesPacket(token,owned));if(!watchesPacket(token,owned))return;
-                    unavailableSince=-1;
+                    unavailableSince=-1;interval=MONITOR_INTERVAL_MS;waitingForActivation=null;
                     // A new empty helper has no old native child. Verify the
                     // previous resource journal before restoring the user's
                     // still-active request; a new Binder alone proves nothing.
@@ -218,7 +283,18 @@ public final class ProxyService extends Service {
                     if(!message.equals(previous)){previous=message;AppLog.line("PACKET_MONITOR","Connection unavailable; will recheck: "+message);}
                     if(unavailableSince<0)unavailableSince=SystemClock.elapsedRealtime();
                     if(SystemClock.elapsedRealtime()-unavailableSince<3500)continue;
-                    WORKER.execute(()->{if(watchesPacket(token,owned)){running=false;state="Нет связи с движком";failure="Проверяется связь. После возвращения сетевого модуля статус обновится автоматически.";notifyState("Ожидается связь с собственным движком");}});
+                    boolean needsActivation=activationNeedsWifiOrUsb();
+                    interval=needsActivation?OFFLINE_MONITOR_INTERVAL_MS:MONITOR_INTERVAL_MS;
+                    if(waitingForActivation!=null&&waitingForActivation==needsActivation)continue;
+                    waitingForActivation=needsActivation;
+                    if(needsActivation)AppLog.line("PACKET_MONITOR","Waiting for Wi-Fi or USB activation; wireless_debugging="+EmbeddedAdb.wirelessEnabled());
+                    WORKER.execute(()->{
+                        if(!watchesPacket(token,owned))return;
+                        running=false;
+                        failure=needsActivation?HANDOFF_ACTIVATION_HINT:"Проверяется связь. После возвращения сетевого модуля статус обновится автоматически.";
+                        state="Нет связи с движком";
+                        notifyState(needsActivation?HANDOFF_NOTIFICATION:"Ожидается связь с собственным движком");
+                    });
                 }
             }
         },"packet-monitor");monitor.setDaemon(true);monitor.start();
@@ -237,8 +313,12 @@ public final class ProxyService extends Service {
                 try{
                     Future<Boolean> attempt=WORKER.submit(()->{
                         if(!restoreWanted(token))return true;
-                        if(!PacketBridge.permitted()){
-                            state="Восстановление ожидает активации";failure="Запрос работы сохранён. Стоп отменит восстановление.";return false;
+                        boolean needsActivation=activationNeedsWifiOrUsb();
+                        if(!PacketBridge.permitted()||needsActivation){
+                            failure=needsActivation?HANDOFF_ACTIVATION_HINT:"Запрос работы сохранён. Стоп отменит восстановление.";
+                            state="Восстановление ожидает активации";
+                            if(needsActivation&&!HANDOFF_NOTIFICATION.equals(lastNoticeText))notifyState(HANDOFF_NOTIFICATION);
+                            return false;
                         }
                         try{stopChild();}
                         catch(RuntimeException error){
@@ -246,7 +326,7 @@ public final class ProxyService extends Service {
                             throw error;
                         }
                         if(!restoreWanted(token))return true;
-                        if(!PacketBridge.permitted()){
+                        if(!PacketBridge.permitted()||activationNeedsWifiOrUsb()){
                             state="Восстановление ожидает активации";failure="Очистка подтверждена. Ожидается активация для нового запуска; Стоп отменит его.";return false;
                         }
                         state="Восстанавливается";failure="";
@@ -342,12 +422,31 @@ public final class ProxyService extends Service {
         .put("youtube_scan",new JSONObject(TcpStrategyScan.YOUTUBE.summary())).put("discord_scan",new JSONObject(TcpStrategyScan.DISCORD.summary())).put("stop_requested",instance!=null&&instance.stopRequested).put("run_requested",hasRunRequest()).put("no_vpn_service",true).toString(2);}catch(Exception e){return "{}";}}
     private static boolean keepsFailureStatus(){return "Ошибка".equals(state)||ACTIVATION_REQUIRED.equals(state);}
     @Override public void onDestroy(){
-        destroyed=true;runRequested=false;if(currentOwner==owner){if(TcpStrategyScan.busy())TcpStrategyScan.cancelActive();PacketBridge.cancelPending();}generation++;
-        WORKER.execute(()->{if(currentOwner!=owner)return;try{
-            stopChild();if(currentOwner==owner&&!keepsFailureStatus()){state="Остановлен";running=false;failure="";}
-        }catch(RuntimeException e){if(currentOwner==owner&&!keepsFailureStatus()){state="Остановка ожидает связи";running=false;failure="Очистка собственных ресурсов ещё не подтверждена.";}AppLog.error("Service cleanup",e);}});
+        final boolean cleanup=stopRequested||TcpStrategyScan.busy()||(packetOwned&&!runRequested);
+        destroyed=true;runRequested=false;generation++;
+        if(currentOwner==owner){
+            if(TcpStrategyScan.busy())TcpStrategyScan.cancelActive();
+            if(cleanup)PacketBridge.cancelPending();
+            instance=null;
+        }
+        WORKER.execute(()->{
+            try{
+                if(currentOwner!=owner)return;
+                if(cleanup)stopChild();
+                if(currentOwner==owner&&!keepsFailureStatus()){
+                    state=PacketBridge.hasPendingCleanup()?"Нет связи с движком":"Остановлен";
+                    running=false;failure="";
+                }
+            }catch(RuntimeException e){
+                if(currentOwner==owner&&!keepsFailureStatus()){
+                    state="Остановка ожидает связи";running=false;failure="Очистка собственных ресурсов ещё не подтверждена.";
+                }
+                AppLog.error("Service cleanup",e);
+            }finally{
+                if(wakeLock!=null&&wakeLock.isHeld())wakeLock.release();
+            }
+        });
         if(connectivity!=null&&networkCallback!=null)try{connectivity.unregisterNetworkCallback(networkCallback);}catch(Exception ignored){}
-        if(currentOwner==owner&&!keepsFailureStatus()){state=PacketBridge.hasPendingCleanup()?"Остановка ожидает связи":"Остановлен";running=false;}
         AppLog.line("SERVICE","Foreground service stopped; owner="+owner);super.onDestroy();
     }
     @Override public IBinder onBind(Intent intent){return null;}

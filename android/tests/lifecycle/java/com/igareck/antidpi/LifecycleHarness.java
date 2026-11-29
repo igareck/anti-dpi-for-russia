@@ -335,7 +335,7 @@ public final class LifecycleHarness {
    n.stopProxy(denied.getString("instance"));recovery.close();
    for(Thread t:Thread.getAllStackTraces().keySet())if(t.getName().equals("packet-idle-exit"))t.interrupt();
   });
-  test("Stop and lease expiry release the real resource lock while the old helper is retained",()->{
+  test("Only scans clean up on a missed app heartbeat. Explicit Stop frees the retained proxy",()->{
    for(boolean ownerIdle:new boolean[]{false,true}){
     java.io.File root=RecoveryHarness.root();
     NativePacketService first=new NativePacketService(new Context(),true);
@@ -347,7 +347,14 @@ public final class LifecycleHarness {
     String nextEpoch=new JSONObject(replacement.status()).getString("service_epoch");
     set(replacement,"recovery",RecoveryHarness.manager(root,nextEpoch,new RecoveryHarness.Host()));
     check(!new JSONObject(replacement.recoverProxy(owned,epoch)).getJSONObject("recovery").optBoolean("verified"),"New helper took over a live lock");
-    if(ownerIdle)first.releaseOwner();else first.stopProxy(owned);
+    set(first,"state","RUNNING");
+    set(first,"scanRun",ownerIdle);
+    first.releaseOwner();
+    if(!ownerIdle){
+     check(work.exists()&&new JSONObject(first.status()).getString("state").equals("RUNNING"),
+       "Missed app heartbeat stopped an active proxy");
+     first.stopProxy(owned);
+    }
     check(!work.exists()&&new JSONObject(first.status()).getString("state").equals("STOPPED"),"Old worker retained owned resources");
     check(new JSONObject(replacement.recoverProxy(owned,epoch)).getJSONObject("recovery").getBoolean("verified"),"Idle helper still holds the lock after cleanup");
     PacketRecovery third=RecoveryHarness.manager(root,UUID.randomUUID().toString(),new RecoveryHarness.Host());

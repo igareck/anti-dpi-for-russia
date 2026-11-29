@@ -5,12 +5,27 @@ import android.os.*;
 import java.io.*;
 import java.util.UUID;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicReference;
 import org.json.*;
 import io.github.muntashirakon.adb.AdbStream;
 
 /** One-app activation: pair locally, launch the fixed worker, then close ADB. */
 final class EmbeddedAdb {
  private static final Object LAUNCH=new Object(),STATE=new Object();
+ private static final long USB_RECOVERY_WINDOW_MS=120000,USB_ADB_OFF_DISCOVERY_MS=2500;
+ private static final AtomicReference<UsbAdbLoss> usbAdbLoss=new AtomicReference<>();
+ private static final class UsbAdbLoss {
+  final long expiresAt=SystemClock.elapsedRealtime()+USB_RECOVERY_WINDOW_MS;
+  final boolean shortWait;
+  UsbAdbLoss(boolean shortWait){this.shortWait=shortWait;}
+ }
+ static void usbAdbChanged(boolean adb,boolean shortWait){
+  usbAdbLoss.set(!adb&&wirelessEnabled()==1?new UsbAdbLoss(shortWait):null);
+ }
+ private static boolean canTryUsbRecovery(UsbAdbLoss loss,long now){
+  return loss!=null&&now<loss.expiresAt&&!ServiceRestoration.usbSettling()&&AutoActivation.restoreWanted(context);
+ }
+ static boolean wifiConnected(){Context current=context;return current!=null&&AutoActivation.wifiConnected(current);}
  private static Context context;
  private static SharedPreferences preferences;
  private static AdbDiscovery discovery;
@@ -63,9 +78,14 @@ final class EmbeddedAdb {
  }
  private static void wanted(long own)throws IOException{if(own!=generation)throw new CancellationException("Activation cancelled");}
  private static void wanted(long own,java.util.function.BooleanSupplier keep)throws IOException{wanted(own);if(!keep.getAsBoolean())throw new CancellationException();}
- private static boolean restartWireless(long own,java.util.function.BooleanSupplier keep)throws Exception{
+ private static boolean restartWireless(long own,java.util.function.BooleanSupplier keep,boolean userRequested)throws Exception{
   wanted(own,keep);
   if(PacketBridge.hasActiveWorker()||wirelessEnabled()!=1||!AutoActivation.automatic(context)||!AutoActivation.permission(context)||!AutoActivation.wifiConnected(context))return false;
+  UsbAdbLoss loss=usbAdbLoss.get();
+  if(!userRequested){
+   if(!canTryUsbRecovery(loss,SystemClock.elapsedRealtime())||!usbAdbLoss.compareAndSet(loss,null))return false;
+   AppLog.line("ADB_RECOVERY","Wireless ADB endpoint unavailable after USB ADB function changed; attempting one wireless reset");
+  }else usbAdbLoss.compareAndSet(loss,null);
   stage("Восстановление отладки","Доступный порт ADB ещё не найден. Выполняется один повторный запуск беспроводной отладки.");
   discovery.stop();
   if(!AutoActivation.disableDebugging(context)){discovery.start(true);return false;}
@@ -97,7 +117,7 @@ final class EmbeddedAdb {
   synchronized(LAUNCH){
    if(context==null||!paired())throw new UserMessage("Открой «Активация сетевого модуля» и выполни сопряжение ADB.");
    if(!keep.getAsBoolean())throw new CancellationException();
-   if(!AutoActivation.wifiConnected(context))throw new ActivationRequiredException();
+   if(!wifiConnected())throw new ActivationRequiredException();
    final long own=generation;busy=true;workerFailure="";
    // Keep the subscription alive across pairing completion and activation.
    discovery.start();
@@ -112,28 +132,32 @@ final class EmbeddedAdb {
      while(wirelessEnabled()==0&&SystemClock.elapsedRealtime()<enabledUntil){wanted(own,keep);Thread.sleep(100);}
     }
     if(wirelessEnabled()==0)throw new UserMessage(WirelessDebugging.unavailable(0));
-    long began=SystemClock.elapsedRealtime(),candidateDeadline=began+45000,preferFreshUntil=began+8000;
+    long began=SystemClock.elapsedRealtime(),candidateDeadline=began+45000;
+    UsbAdbLoss loss=usbAdbLoss.get();
+    boolean shortWait=!userRequested&&canTryUsbRecovery(loss,began)&&loss.shortWait;
+    long preferFreshUntil=began+(shortWait?USB_ADB_OFF_DISCOVERY_MS:8000);
+    long resetDelay=shortWait?USB_ADB_OFF_DISCOVERY_MS:5000;
     long noCandidateSince=began,nextPropertyRead=0;
     boolean connected=false,refreshed=false,cycleChecked=false,cycled=false;
     int attempts=0,systemPort=0;
     java.util.HashSet<Integer> tried=new java.util.HashSet<>();
     while(attempts<8&&SystemClock.elapsedRealtime()<candidateDeadline){
      wanted(own,keep);
-     if(!AutoActivation.wifiConnected(context))
-      throw new UserMessage("Подключение к Wi-Fi потеряно. Сопряжение сохранено.");
+     if(!wifiConnected())throw new ActivationRequiredException();
      long now=SystemClock.elapsedRealtime();
      if(now>=nextPropertyRead){systemPort=AdbPorts.systemPort();nextPropertyRead=now+1000;}
      int port=0,manual=configuredConnectPort(),resolved=connectPort();
      int cached=now>=preferFreshUntil||manual!=0||resolved!=0||systemPort!=0?preferences.getInt("last_connect_port",0):0;
      for(int candidate:AdbPorts.candidates(manual,resolved,systemPort,cached))if(!tried.contains(candidate)){port=candidate;break;}
      if(port==0){
-      if(!refreshed&&now>=preferFreshUntil&&now-noCandidateSince>=1500){
+      if(!refreshed&&now>=preferFreshUntil&&(shortWait||now-noCandidateSince>=1500)){
        refreshed=true;noCandidateSince=now;
        AppLog.line("ADB_DISCOVERY","Refreshing connection discovery without a network filter");
        discovery.refresh();continue;
       }
-      if(userRequested&&refreshed&&!cycleChecked&&now-noCandidateSince>=5000){
-       cycleChecked=true;cycled=restartWireless(own,keep);
+      if(refreshed&&!cycleChecked&&now-noCandidateSince>=resetDelay
+         &&(userRequested||canTryUsbRecovery(usbAdbLoss.get(),now))){
+       cycleChecked=true;cycled=restartWireless(own,keep,userRequested);
        if(cycled){
         preferences.edit().putInt("last_connect_port",0).apply();tried.clear();
         noCandidateSince=SystemClock.elapsedRealtime();continue;
@@ -143,9 +167,10 @@ final class EmbeddedAdb {
      }
      tried.add(port);attempts++;noCandidateSince=SystemClock.elapsedRealtime();
      wanted(own,keep);client=new AdbClient(context,false);client.setTimeout(3,TimeUnit.SECONDS);active=client;
+     UsbAdbLoss connectingLoss=usbAdbLoss.get();
      String source=port==manual?"manual":port==resolved?"discovery":port==systemPort?"system_property":"last_success";
      AppLog.line("ADB_CONNECT","Trying local TLS port="+port+" source="+source);
-     try{if(!client.connectLocal(port))throw new IOException("ADB connect not acknowledged");wanted(own);if(!keep.getAsBoolean())throw new CancellationException();preferences.edit().putInt("last_connect_port",port).apply();connected=true;AppLog.line("ADB_CONNECT","Verified local TLS port="+port+" source="+source);break;}
+     try{if(!client.connectLocal(port))throw new IOException("ADB connect not acknowledged");wanted(own,keep);preferences.edit().putInt("last_connect_port",port).apply();usbAdbLoss.compareAndSet(connectingLoss,null);connected=true;AppLog.line("ADB_CONNECT","Verified local TLS port="+port+" source="+source);break;}
      catch(Exception e){try{client.close();}catch(Exception ignored){}active=null;client=null;wanted(own);if(!keep.getAsBoolean())throw new CancellationException();AppLog.line("ADB_CONNECT_RETRY","Local candidate failed: "+e.getClass().getSimpleName()+" port="+port+" source="+source);}
     }
     if(!connected){

@@ -163,7 +163,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Igareck-Android-11-Universal-unsigned
-          path: android/dist/Igareck_AntiDPI_v1.0_Android_11+_Universal.unsigned.apk
+          path: android/dist/Igareck_AntiDPI_v1.1_Android_11+_Universal.unsigned.apk
           if-no-files-found: error
           retention-days: 14
           compression-level: 0

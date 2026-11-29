@@ -134,6 +134,8 @@ exact	Автоматически восстанавливать активаци
 exact	После первой настройки сетевой модуль восстанавливается при открытии приложения, после перезагрузки и при появлении Wi-Fi. Стратегии запускаются кнопкой «Запустить / применить». После перезагрузки сначала разблокируйте устройство.	After setup, the app attempts to restore the module on app launch, after a reboot and when Wi-Fi returns. To run a strategy, tap Start / Apply. Unlock the device after a reboot.
 exact	Автоматически включать отладку для активации сетевого модуля	Automatically enable debugging to activate the module
 exact	Для запуска остановленного сетевого модуля требуется подключение к Wi-Fi или USB-отладка через компьютер. Если модуль уже активен, интернет может работать через мобильную сеть.	Starting a stopped module requires a Wi-Fi connection or USB debugging from a computer. After activation, you can use mobile data.
+exact	Если модуль отключается при переходе на мобильную сеть, включите отдельный переключатель «Отладка по USB», пока Wi-Fi подключён. Затем активируйте сетевой модуль по Wi-Fi и запустите стратегию.	If the module stops when you switch to mobile data, enable the separate USB debugging switch while Wi-Fi is connected. Then activate the module over Wi-Fi and start the strategy.
+exact	Открыть параметры разработчика	Open Developer options
 exact	Запуск через USB	Start over USB
 exact	Активация через USB (если нет Wi-Fi, при наличии ПК)	Activate via USB (with a computer when Wi-Fi is unavailable)
 exact	Активация сетевого модуля через USB	Activate the network module via USB
@@ -248,6 +250,8 @@ exact	Пакетный движок завершился	The packet engine exite
 exact	Нет связи с движком	Packet engine connection lost
 exact	Проверяется связь. После возвращения сетевого модуля статус обновится автоматически.	Checking the connection. The status will update when the network module returns.
 exact	Ожидается связь с собственным движком	Waiting for the packet engine
+exact	Верните Wi-Fi и включите беспроводную отладку или запустите модуль по USB. Стратегия восстановится после активации.	Reconnect to Wi-Fi and enable wireless debugging, or start the module over USB. The strategy will resume after activation.
+exact	Ожидается Wi-Fi или запуск по USB	Waiting for Wi-Fi or a USB start
 exact	Проверяется очистка ресурсов прежнего запуска.	Checking cleanup from the previous run.
 exact	Запрос работы сохранён. Стоп отменит восстановление.	The run request is saved. Tap Stop to cancel restoration.
 exact	Восстановление ожидает очистки	Restore waiting for cleanup
@@ -374,3 +378,8 @@ phrase	Ожидание	Waiting
 phrase	 КиБ/с	 KiB/s
 phrase	 с · 	 s · 
 phrase	 КиБ	 KiB
+exact	Внимание! Нажмите на кнопку ниже «Открыть параметры разработчика» и включите USB-отладку, даже если USB не используете. Если USB-отладка выключена, то при смене сети (с Wi-Fi на мобильную) возможен отвал активации!	Attention! Tap “Open Developer options” below and enable USB debugging, even if you are not using USB. If USB debugging is off, the module may lose activation when you switch from Wi-Fi to mobile data!
+exact	3. Откройте параметры разработчика. Найдите «Беспроводная отладка» или «Отладка по Wi-Fi», а также «отладка по USB», <b>включите обе отладки</b>, даже если USB не планируете использовать.<br>Если не включить отладку по USB, то при смене сети возможен отвал активации сетевого модуля.	3. Open Developer options. Find “Wireless debugging” or “Wi-Fi debugging”, and “USB debugging”. <b>Enable both</b>, even if you do not plan to use USB.<br>If USB debugging is off, the network module may lose activation when you switch networks.
+exact	Параметры разработчика → Включить отладку по Wi-Fi + USB	Developer options → Enable Wi-Fi + USB debugging
+exact	5. Нажмите «Начать сопряжение»	5. Tap “Start pairing”
+exact	Затем откройте отладку по Wi-Fi, нажав на кнопку ниже, и там выберите «Сопряжение с помощью кода».	Then tap the button below to open Wireless debugging and select “Pair device with pairing code”.

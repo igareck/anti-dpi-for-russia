@@ -3,6 +3,7 @@ package com.igareck.antidpi;
 import android.os.*;
 import java.net.ConnectException;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.json.*;
 
 /** ITransportService adapter; bootstrap uses embedded ADB. */
@@ -11,6 +12,7 @@ final class PacketWorkerTransport extends ITransportService.Stub {
  private final ScheduledExecutorService heartbeat=Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"packet-owner-heartbeat");t.setDaemon(true);return t;});
  private static final long STALE_NS=TimeUnit.SECONDS.toNanos(6);
  private final java.util.concurrent.atomic.AtomicBoolean reportedLoss=new java.util.concurrent.atomic.AtomicBoolean();
+ private final AtomicInteger lastUsbDebugging=new AtomicInteger(-1);
  private volatile long lastReply=System.nanoTime();
  private volatile boolean detached,connectionRefused;
  PacketWorkerTransport(JSONObject descriptor)throws Exception{
@@ -47,7 +49,17 @@ final class PacketWorkerTransport extends ITransportService.Stub {
  private static JSONObject args(){return new JSONObject();}
  private static JSONObject put(JSONObject a,String key,Object value){try{return a.put(key,value);}catch(JSONException e){throw new IllegalArgumentException(e);}}
  @Override public int getUid()throws RemoteException{return Integer.parseInt(call("uid",args(),2000));}
- @Override public String status()throws RemoteException{return call("status",args(),2500);}
+ int lastUsbDebugging(){return lastUsbDebugging.get();}
+ @Override public String status()throws RemoteException{
+  String result=call("status",args(),2500);
+  int setting=-1;
+  try{
+   Object value=new JSONObject(result).opt("usb_debugging_enabled");
+   if(Integer.valueOf(0).equals(value)||Integer.valueOf(1).equals(value))setting=(Integer)value;
+  }catch(JSONException ignored){}
+  if(lastUsbDebugging.getAndSet(setting)!=setting)AppLog.line("ADB_USB_SETTING","USB debugging switch="+setting);
+  return result;
+ }
  @Override public String drainLogs()throws RemoteException{return call("logs",args(),3000);}
  @Override public String snapshotMetrics()throws RemoteException{return call("metrics",args(),4000);}
  @Override public String stopProxy(String id)throws RemoteException{return call("stop",put(args(),"instance",id),15000);}

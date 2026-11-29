@@ -30,14 +30,25 @@ public final class App extends Application {
         String action="android.hardware.usb.action.USB_STATE";
         BroadcastReceiver observer=new BroadcastReceiver(){
             private String previous="";
+            private boolean previousAdb,previousConnected;
             @Override public void onReceive(Context context,Intent intent){
                 if(!action.equals(intent.getAction()))return;
-                String next="connected="+intent.getBooleanExtra("connected",false)
+                boolean adb=intent.getBooleanExtra("adb",false);
+                boolean connected=intent.getBooleanExtra("connected",false);
+                String next="connected="+connected
                     +"; configured="+intent.getBooleanExtra("configured",false)
-                    +"; mtp="+intent.getBooleanExtra("mtp",false)+"; adb="+intent.getBooleanExtra("adb",false);
+                    +"; mtp="+intent.getBooleanExtra("mtp",false)+"; adb="+adb;
                 if(!previous.equals(next)){
-                    if(!previous.isEmpty())ServiceRestoration.usbConfigurationChanged();
+                    if(!previous.isEmpty()){
+                        boolean unpluggedAdbOff=previousAdb&&!adb&&!previousConnected&&!connected
+                            &&EmbeddedAdb.wirelessEnabled()==1&&AutoActivation.restoreWanted(context)
+                            &&AutoActivation.automatic(context)&&AutoActivation.permission(context);
+                        ServiceRestoration.usbConfigurationChanged(unpluggedAdbOff);
+                        if(previousAdb!=adb)EmbeddedAdb.usbAdbChanged(adb,unpluggedAdbOff);
+                    }
                     previous=next;
+                    previousAdb=adb;
+                    previousConnected=connected;
                     AppLog.line("USB_STATE",next+"; worker_link="+PacketBridge.hasActiveWorker()
                         +"; wireless_debugging="+EmbeddedAdb.wirelessEnabled());
                 }

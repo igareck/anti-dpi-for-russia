@@ -1,5 +1,16 @@
 # Changelog / История изменений
 
+## 1.3 — Android v1.1 / Windows v1.0 / Linux v1.1
+
+| English | Русский |
+| --- | --- |
+| A network change preserves the requested strategy. If Android stops the network module, the app waits for activation and resumes the strategy after confirming cleanup of the previous run. | При смене сети приложение сохраняет запрос на запуск стратегии. Если Android завершил сетевой модуль, приложение ждёт доступной активации и возобновляет стратегию после освобождения ресурсов прежнего запуска. |
+| Fixed restarting after Stop, switching strategies, and website checks on devices that temporarily report the name of a stale TAP interface. | Исправлены повторный запуск после «Стоп», смена стратегии и проверка сайтов на устройствах, где Android временно сообщает имя прежнего TAP-интерфейса. |
+| Missed app heartbeats are logged. An ordinary strategy keeps running while the network module is alive. Reopening the app reconnects to that strategy. | Пропуск сигнала активности от приложения записывается в журнал. Обычная стратегия продолжает работать, пока запущен сетевой модуль. При повторном открытии приложение подключается к действующей стратегии. |
+| The activation screen shows separate Wi-Fi and USB debugging states. It warns about a possible loss of activation on network changes when USB debugging is off. | Экран активации показывает состояния отладки по Wi-Fi и USB. При выключенной USB-отладке показано предупреждение о возможной потере активации при смене сети. |
+| The app searches for the wireless debugging port sooner after a USB debugging change. With automatic recovery enabled, it can restart wireless debugging once and retain pairing. The reactivation screen advises waiting 15 seconds. | После изменения USB-отладки приложение быстрее ищет доступный порт беспроводной отладки. При включённом автовосстановлении может один раз перезапустить беспроводную отладку, сохраняя сопряжение. Под статусом повторной активации показана подсказка подождать 15 секунд. |
+| The release reuses the Windows v1.0 and Linux v1.1 installers from tag `v1.2`. | В релиз вошли установщики Windows v1.0 и Linux v1.1 из тега `v1.2`. |
+
 ## 1.2 — Android v1.0 / Windows v1.0 / Linux v1.1
 
 | English | Русский |

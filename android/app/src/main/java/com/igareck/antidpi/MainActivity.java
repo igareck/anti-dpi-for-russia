@@ -400,6 +400,7 @@ public final class MainActivity extends Activity {
             dashboard.setDark(ui.isDark());
             show(false);
         }
+        ProxyService.reattachFromUi(this);
         ServiceRestoration.visible(this);
         handler.post(refresh);
     }

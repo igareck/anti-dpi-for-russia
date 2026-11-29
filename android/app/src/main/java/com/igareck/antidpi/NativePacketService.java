@@ -31,7 +31,8 @@ public final class NativePacketService extends ITransportService.Stub {
  private volatile String state="STOPPED",error="",profile="",instance="",lastMetrics="{}",lastTap="{}";
  private volatile int port;
  private volatile String youtubePorts="{}";
- private volatile boolean udpEnabled;
+ private volatile boolean udpEnabled,verboseMode;
+ private boolean scanRun;
  private volatile String quicProfile="Q1",quicHash="",discordProfile="D0",discordHash="";
  private volatile String recipeHash="";
  private volatile int recipeNumber;
@@ -112,6 +113,7 @@ public final class NativePacketService extends ITransportService.Stub {
       if(ownerToken!=owner||!"RUNNING".equals(state))throw new IOException("Прежний запуск больше не доступен для смены стратегии");
      }else{instance=requestId;cancelled=false;}
      reuseTap=sameRun&&child!=null&&child.isAlive()&&tap!=null&&tap.reusable()&&work!=null;
+     scanRun=probes!=null;
      state="STARTING";
     }
     if(reuseTap)stopNativeChild();
@@ -124,7 +126,7 @@ public final class NativePacketService extends ITransportService.Stub {
     }
     check();lastOperation=SystemClock.elapsedRealtime();
     state="STARTING";error="";profile=probes==null?id:"YOUTUBE";port=chosenPort;lastMetrics="{}";youtubePorts="{}";
-    udpEnabled=udp;quicProfile=quic;quicHash=udp?QuicProfiles.hash(quic):"";discordProfile=discord;discordHash=udp?DiscordProfiles.hash(discord):"";
+    verboseMode=verbose;udpEnabled=udp;quicProfile=quic;quicHash=udp?QuicProfiles.hash(quic):"";discordProfile=discord;discordHash=udp?DiscordProfiles.hash(discord):"";
     Catalogue catalogue=Catalogue.fromApk(application.sourceDir);Catalogue.Recipe recipe=catalogue.get(id);
     recipeHash=recipe==null?"":recipe.hash;recipeNumber=recipe==null?0:recipe.number;
     if(!reuseTap){
@@ -299,7 +301,7 @@ public final class NativePacketService extends ITransportService.Stub {
  private String statusOwned(){
   synchronized(stateLock){try{return new JSONObject().put("state",state).put("error",error).put("profile",profile).put("port",port).put("instance",instance)
     .put("youtube_ports",new JSONObject(youtubePorts)).put("recipe_number",recipeNumber).put("recipe_sha256",recipeHash).put("catalogue_sha256",Catalogue.SHA256).put("tcp_ports","1-65535")
-    .put("udp_enabled",udpEnabled).put("quic_profile",quicProfile).put("quic_recipe_sha256",quicHash).put("discord_profile",discordProfile).put("discord_recipe_sha256",discordHash).put("udp_ports","1-65535")
+    .put("verbose",verboseMode).put("udp_enabled",udpEnabled).put("quic_profile",quicProfile).put("quic_recipe_sha256",quicHash).put("discord_profile",discordProfile).put("discord_recipe_sha256",discordHash).put("udp_ports","1-65535")
     .put("application_id",AppIdentity.PACKAGE_NAME).put("app_uid",application.uid).put("uid",Process.myUid()).put("service_epoch",serviceEpoch).put("service_pid",Process.myPid()).put("owner_lease_expirations",ownerLeaseExpirations).put("native_alive",child!=null&&child.isAlive()).put("tap_reuse_supported",true).put("workspace_cleanup_ok",workspaceCleanupOk).put("metrics",new JSONObject(lastMetrics)).put("tap",new JSONObject(lastTap)).put("recovery",new JSONObject(lastRecovery)).put("no_vpn_service",true).toString();}
    catch(Exception e){return "{\"state\":\"ERROR\",\"error\":\"Cannot serialize transport state\"}";}}
  }
@@ -321,8 +323,25 @@ public final class NativePacketService extends ITransportService.Stub {
   int budget=131072;budget-=drainChunk(logs,a,budget/2);budget-=drainChunk(evidenceLogs,a,budget);drainChunk(logs,a,budget);
  }return a.toString();}
  void releaseOwner(){
-  enforce();cancelled=true;TapSession t=tap;cancelOwnedTap(t);
-  synchronized(operation){ownerLeaseExpirations++;stopOwned();log("[IGARECK_OWNER_IDLE] App heartbeat expired; cleanup="+state+"; authenticated activation retained");}
+  enforce();
+  final String expiredRun;
+  final TapSession expiredTap;
+  synchronized(stateLock){
+   ownerLeaseExpirations++;
+   if(!scanRun){
+    log("[IGARECK_HEARTBEAT_MISSED] App control channel idle; state retained="+state+"; instance="+instance);
+    return;
+   }
+   expiredRun=instance;
+   cancelled=true;
+   expiredTap=tap;
+  }
+  cancelOwnedTap(expiredTap);
+  synchronized(operation){
+   if(!scanRun||!instance.equals(expiredRun))return;
+   stopOwned();
+   log("[IGARECK_OWNER_IDLE] Site scan heartbeat expired; cleanup="+state+"; authenticated activation retained");
+  }
  }
  @Override public void destroy(){enforce();ownerGone=true;cancelled=true;TapSession t=tap;cancelOwnedTap(t);new Thread(()->{synchronized(operation){stopOwned();if(child==null&&tap==null&&work==null)System.exit(0);}},"packet-service-destroy").start();}
 }

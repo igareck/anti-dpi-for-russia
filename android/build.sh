@@ -46,7 +46,7 @@ DEPS=("$OUT"/deps/*.jar)
 "$IGARECK_BUILD_TOOLS/d8" --release --min-api 30 --lib "$IGARECK_ANDROID_JAR" --output "$OUT/dex" "$OUT/classes.jar" "${DEPS[@]}"
 python3 "$PROJECT_ROOT/tools/assemble_apk.py" "$OUT"
 "$IGARECK_BUILD_TOOLS/zipalign" -f -P 16 4 "$OUT/unsigned.apk" "$OUT/aligned.apk"
-APK="$PROJECT_ROOT/dist/Igareck_AntiDPI_v1.0_Android_11+_Universal.apk"
+APK="$PROJECT_ROOT/dist/Igareck_AntiDPI_v1.1_Android_11+_Universal.apk"
 if [[ "${IGARECK_UNSIGNED_ONLY:-0}" == 1 ]]; then
 APK="${APK%.apk}.unsigned.apk"
 cp -- "$OUT/aligned.apk" "$APK"

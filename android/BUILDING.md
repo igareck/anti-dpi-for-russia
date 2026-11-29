@@ -1,4 +1,4 @@
-# Сборка Igareck AntiDPI для Android v1.0
+# Сборка Igareck AntiDPI для Android v1.1
 
 Для сборки нужны Linux x64, Bash, Python 3, JDK 17 или 21, Android SDK Platform
 35 и Android SDK Build Tools 35.0.0. Для компиляции нативных компонентов
@@ -19,7 +19,7 @@ IGARECK_UNSIGNED_ONLY=1 bash build.sh
 ```
 
 Результат сборки сохраняется в
-`dist/Igareck_AntiDPI_v1.0_Android_11+_Universal.unsigned.apk`.
+`dist/Igareck_AntiDPI_v1.1_Android_11+_Universal.unsigned.apk`.
 Чтобы собрать APK с подписью, задайте `IGARECK_KEYSTORE` (путь к хранилищу ключей),
 `IGARECK_KEY_ALIAS` (псевдоним ключа) и `IGARECK_STORE_PASS` (пароль) и запустите
 `bash build.sh`. Храните ключ и пароль вне репозитория. Для обновления
@@ -30,7 +30,7 @@ IGARECK_UNSIGNED_ONLY=1 bash build.sh
 `armeabi-v7a` и `x86_64`. Готовые зависимости из `deps/` проверяются по хешам
 в [DEPENDENCIES.json](DEPENDENCIES.json).
 
-Если нужны те же нативные библиотеки, что и в опубликованном APK v1.0,
+Если нужны те же нативные библиотеки, что и в опубликованном APK,
 вместо `IGARECK_NDK` укажите путь к подписанному APK в `IGARECK_NATIVE_FROM_APK`.
 Перед сборкой скрипт проверит все девять библиотек по
 [NATIVE_LIBRARIES_SHA256.json](NATIVE_LIBRARIES_SHA256.json).
@@ -46,7 +46,7 @@ IGARECK_UNSIGNED_ONLY=1 bash build.sh
 и выберите `android` в поле `platform`. Вариант `all` запускает сборку для
 трёх платформ. По окончании работы задание Android добавит APK без подписи
 в **Artifacts**. Подписанный APK для установки доступен в
-[GitHub Releases](https://github.com/igareck/anti-dpi-for-russia/releases/tag/v1.2).
+[GitHub Releases](https://github.com/igareck/anti-dpi-for-russia/releases/tag/v1.3).
 
 ## Сборка с изменённой библиотекой SPAKE2
 

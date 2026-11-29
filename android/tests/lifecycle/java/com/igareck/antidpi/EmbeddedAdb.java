@@ -9,6 +9,8 @@ final class EmbeddedAdb {
  static boolean canActivate(){return Shizuku.available;}
  static boolean debuggingOff;
  static boolean wifiDisconnected;
+ static boolean wifiConnected(){return !wifiDisconnected;}
+ static int wirelessEnabled(){return debuggingOff?0:1;}
  static final class ActivationRequiredException extends java.io.IOException {
   ActivationRequiredException(){super("Сопряжение сохранено. Для запуска подключись к Wi-Fi или используй «Запуск через USB» с компьютера.");}
  }

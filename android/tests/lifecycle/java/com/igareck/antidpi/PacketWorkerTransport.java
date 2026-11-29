@@ -7,6 +7,7 @@ final class PacketWorkerTransport extends ITransportService.Stub {
  final FakeTransport t;
  PacketWorkerTransport(JSONObject descriptor)throws Exception{t=Shizuku.target;if(!t.isBinderAlive()||!descriptor.getString("fixture_epoch").equals(t.epoch))throw new java.io.IOException("Fixture worker gone");}
  boolean available(){return t.isBinderAlive();}
+ int lastUsbDebugging(){return -1;}
  void detach(){}
  void confirmRetention(){}
  void shutdown(){t.die();}

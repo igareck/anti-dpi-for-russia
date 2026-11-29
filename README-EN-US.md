@@ -111,13 +111,13 @@ The desktop CLI guides you through each step. Enter the requested `number`, `д�
 
 ㋡
 
-The universal `Igareck_AntiDPI_v1.0_Android_11+_Universal.apk` supports Android 11 and later on `arm64-v8a`, `armeabi-v7a`, and `x86_64`.
+The universal `Igareck_AntiDPI_v1.1_Android_11+_Universal.apk` supports Android 11 and later on `arm64-v8a`, `armeabi-v7a`, and `x86_64`.
 
 Igareck AntiDPI listens on a local SOCKS5 proxy for your VPN or Tor client. The default port is `1080`.
 
 ### 1. Install the APK
 
-**[Download Android v1.0 (APK)](https://github.com/igareck/anti-dpi-for-russia/releases/tag/v1.2)**
+**[Download Android v1.1 (APK)](https://github.com/igareck/anti-dpi-for-russia/releases/tag/v1.3)**
 
 Open the downloaded APK and confirm installation. If Android asks you to allow installation from this source, grant permission to the app you used to open the APK.
 
@@ -132,7 +132,7 @@ In Android Settings, find **Build number** under device information and tap it s
 ### **Over Wi-Fi**
 
 1. Connect to a Wi-Fi network. An internet connection is optional for pairing.
-2. Enable **Wireless debugging** in Developer options.
+2. Enable **Wireless debugging** and **USB debugging** in Developer options. Keep USB debugging on if you plan to switch to mobile data after activation.
 3. In Igareck AntiDPI, open **Network module** and allow notifications for entering the pairing code.
 4. Tap **Start pairing**.
 5. Open **Developer options → Wireless debugging** and select **Pair device with pairing code**.

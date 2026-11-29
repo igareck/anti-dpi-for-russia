@@ -41,10 +41,11 @@ public final class PacketBridge {
    JSONObject value=new JSONObject(record);pendingInstance=PacketRecovery.canonicalId(value.getString("instance"));
    pendingEpoch=PacketRecovery.canonicalId(value.getString("epoch"));
    pendingWorker=value.optString("worker",workerDescriptor);cleanupPending=true;
+   cancelRequestedFor=preferences.getString("stop_requested_for","");
   }catch(Exception e){cleanupPending=true;pendingInstance="";pendingEpoch="";AppLog.line("PACKET_RECOVERY","Повреждена запись владения ресурсами; экспортируй журнал.");}
  }}
  private static void persist(String instance,String epoch,String descriptor)throws Exception {
-  if(preferences!=null&&!preferences.edit().remove("verified_stop").putString("pending",instance.isEmpty()?"":new JSONObject().put("instance",instance).put("epoch",epoch).put("worker",descriptor).toString()).commit())
+  if(preferences!=null&&!preferences.edit().remove("verified_stop").remove("stop_requested_for").putString("pending",instance.isEmpty()?"":new JSONObject().put("instance",instance).put("epoch",epoch).put("worker",descriptor).toString()).commit())
    throw new IOException("Не удалось сохранить состояние собственных пакетных ресурсов.");
  }
  static void recordVerifiedStop(Context context,String instance,String epoch,String proof){
@@ -74,7 +75,7 @@ public final class PacketBridge {
  public static boolean hasActiveWorker(){return live()!=null;}
  static void linkLost(PacketWorkerTransport owner,String failure){
   if(owner!=worker||owner.available())return;
-  AppLog.line("PACKET_CONTROL","Authenticated worker link lost; cause="+failure);
+  AppLog.line("PACKET_CONTROL","Authenticated worker link lost; cause="+failure+"; last_usb_debugging="+owner.lastUsbDebugging());
   Context context=appContext;
   if(context!=null)ServiceRestoration.workerLinkLost(context);
  }
@@ -86,6 +87,21 @@ public final class PacketBridge {
   PacketWorkerTransport w=worker;return w!=null&&w.available()?w:null;
  }
  public static JSONObject activateUsb()throws Exception{ITransportService target=connect(true,true);JSONObject value=new JSONObject(target.status());if(target.getUid()!=2000||value.optInt("uid",-1)!=2000||!AppIdentity.PACKAGE_NAME.equals(value.optString("application_id")))throw new IOException("Не подтверждён сетевой модуль USB ADB UID 2000");EmbeddedAdb.activated();return value;}
+ static int usbDebuggingSetting(){
+  PacketWorkerTransport current=worker;
+  return current!=null&&current.available()?current.lastUsbDebugging():-1;
+ }
+ static JSONObject reattachRunning(BooleanSupplier keep)throws Exception{
+  JSONObject status=refresh(false,keep);
+  JSONObject scanPorts=status.optJSONObject("youtube_ports");
+  synchronized(STATE){
+   if(cleanupPending&&!pendingInstance.isEmpty()&&!pendingInstance.equals(cancelRequestedFor)
+      &&pendingInstance.equals(status.optString("instance"))&&pendingEpoch.equals(status.optString("service_epoch"))
+      &&"RUNNING".equals(status.optString("state"))&&status.optBoolean("native_alive")
+      &&scanPorts!=null&&scanPorts.length()==0)return status;
+   return null;
+  }
+ }
  public static void reattachSaved(){new Thread(()->{try{long own=currentRevision();ITransportService t=connect(false,false,true,null);accept(t.status(),own);}catch(Exception ignored){}},"packet-reattach").start();}
  private static ITransportService connect()throws Exception{return connect(true,false);}
  public static boolean reattachOnly(){try{ITransportService t=connect(false,false,true,null);return t.getUid()==2000;}catch(Exception e){return false;}}
@@ -118,6 +134,7 @@ public final class PacketBridge {
    if(keep!=null&&!keep.getAsBoolean())throw new CancellationException();
    if(!allowLaunch&&(!EmbeddedAdb.backgroundLaunchAllowed()||ServiceRestoration.usbSettling()||SystemClock.elapsedRealtime()<launchRetryAfter))throw new IOException("Сетевой модуль сейчас недоступен. Открой «Активация сетевого модуля»; запрос очистки сохранён.");
    if(!usb&&!EmbeddedAdb.canActivate())throw new IOException("Открой «Активация сетевого модуля» и выполни сопряжение ADB.");
+   if(!usb&&!EmbeddedAdb.wifiConnected())throw new EmbeddedAdb.ActivationRequiredException();
    launchNumber++;String descriptor;
    try{descriptor=usb?EmbeddedAdb.launchUsbWorker():EmbeddedAdb.launchWorker(userRequested,keep==null?()->true:keep);launchRetryAfter=0;}catch(Exception e){launchRetryAfter=SystemClock.elapsedRealtime()+15000;EmbeddedAdb.failed("launch",e);throw e;}
    PacketWorkerTransport nextWorker=new PacketWorkerTransport(new JSONObject(descriptor));
@@ -296,18 +313,32 @@ public final class PacketBridge {
   }
  }
  public static boolean hasPendingCleanup(){synchronized(STATE){return cleanupPending;}}
+ static boolean hasRequestedStop(){synchronized(STATE){return cleanupPending&&!pendingInstance.isEmpty()&&pendingInstance.equals(cancelRequestedFor);}}
  public static void cancelPending(){
   final String expected;final ITransportService target=live();
-  synchronized(STATE){if(!cleanupPending)return;expected=pendingInstance;cancelRequestedFor=expected;}
+  synchronized(STATE){
+   if(!cleanupPending)return;
+   expected=pendingInstance;
+   if(!expected.equals(cancelRequestedFor)){
+    cancelRequestedFor=expected;
+    SharedPreferences saved=preferences;
+    if(saved!=null&&!saved.edit().putString("stop_requested_for",expected).commit())
+     AppLog.line("PACKET_CANCEL","Could not persist Stop request; instance="+expected);
+   }
+  }
   if(target==null)return;
   new Thread(()->{try{target.stopProxy(expected);}catch(Exception e){AppLog.line("PACKET_CANCEL","Ожидается подтверждение остановки: "+e.getClass().getSimpleName());}},"packet-cancel").start();
  }
  public static String snapshot(){
-  try{synchronized(STATE){return new JSONObject(cached).put("bridge",new JSONObject()
-   .put("activation_available",permitted()).put("connected",live()!=null).put("control_transport","authenticated_loopback").put("activation_attempts",launchNumber).put("cleanup_pending",cleanupPending)
-   .put("stop_confirmed",!stopReceipt.isEmpty()).put("pending_instance",pendingInstance)
-   .put("pending_service_epoch",pendingEpoch)
-   .put("connection_error",live()!=null?"":EmbeddedAdb.detail())).toString();}}
+  try{synchronized(STATE){
+   PacketWorkerTransport current=worker;
+   boolean connected=current!=null&&current.available();
+   return new JSONObject(cached).put("bridge",new JSONObject()
+    .put("activation_available",permitted()).put("connected",connected).put("control_transport","authenticated_loopback").put("activation_attempts",launchNumber).put("cleanup_pending",cleanupPending)
+    .put("last_usb_debugging",current==null?-1:current.lastUsbDebugging())
+    .put("stop_confirmed",!stopReceipt.isEmpty()).put("pending_instance",pendingInstance)
+    .put("pending_service_epoch",pendingEpoch)
+    .put("connection_error",connected?"":EmbeddedAdb.detail())).toString();}}
   catch(Exception e){return cached;}
  }
  public static JSONObject freshMetrics(){
