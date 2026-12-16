@@ -7,7 +7,7 @@ with zipfile.ZipFile(out/'resources.apk') as src:
         if not n.endswith('/'): entries[n]=src.read(n)
 for p in sorted((out/'dex').glob('*.dex')):entries[p.name]=p.read_bytes()
 for abi in ('arm64-v8a','armeabi-v7a','x86_64'):
-    for library in ('libnfqws2.so','libspake2.so','libconscrypt_jni.so'):
+    for library in ('libnfqws2.so','libspake2.so','libconscrypt_jni.so','libnfqws2_root.so'):
         p=out/'stage'/'lib'/abi/library
         if not p.is_file(): raise RuntimeError('Missing native backend: '+str(p))
         entries[p.relative_to(out/'stage').as_posix()]=p.read_bytes()

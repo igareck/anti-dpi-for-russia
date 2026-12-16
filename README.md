@@ -7,7 +7,7 @@
  
 <div align="center">
 
-[![Android 11+](https://img.shields.io/badge/Android_11%2B-3DDC84?style=for-the-badge&logo=android&logoColor=black)](https://github.com/igareck/anti-dpi-for-russia/releases)
+[![Android 8+](https://img.shields.io/badge/Android_8%2B-3DDC84?style=for-the-badge&logo=android&logoColor=black)](https://github.com/igareck/anti-dpi-for-russia/releases)
 [![Windows](https://img.shields.io/badge/Windows-0078D6?style=for-the-badge&logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNiAxNiI%2BPHBhdGggZmlsbD0id2hpdGUiIGQ9Ik0wIDBoN3Y3SDB6TTkgMGg3djdIOXpNMCA5aDd2N0gwek05IDloN3Y3SDl6Ii8%2BPC9zdmc%2B)](https://github.com/igareck/anti-dpi-for-russia/releases)
 [![Linux](https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/igareck/anti-dpi-for-russia/releases)
 
@@ -53,9 +53,11 @@ Tor-мосты после запуска **Igareck AntiDPI**, например, 
 
 **С любыми:** **[Karing](https://github.com/KaringX/karing/releases), [v2rayN](https://github.com/2dust/v2rayN/releases), [v2rayNG](https://github.com/2dust/v2rayNG/releases), [Exclave](https://github.com/ExclaveNetwork/Exclave/releases), [Throne](https://github.com/throneproj/Throne/releases), [Clash Verge Rev](https://github.com/clash-verge-rev/clash-verge-rev/releases), [FlClash](https://github.com/chen08209/FlClash/releases), [OnionHop V3](https://github.com/center2055/OnionHop/releases), [OnionFruit](https://github.com/dragonfruitnetwork/onionfruit/releases/latest), [Orbot](https://github.com/guardianproject/orbot-android/releases), [InviZible Pro](https://github.com/Gedsh/InviZible/releases)** и прочими. 
 
-На **Windows и Linux** программа просто работает в фоне с настройками по умолчанию, никаких действий в VPN-клиенте не требуется. 
+На **Windows и Linux** программа просто работает в фоне с настройками по умолчанию, никаких действий в VPN-клиенте не требуется.
 
-На **Android** VPN/Tor-клиент подключается к Igareck AntiDPI через локальный профиль SOCKS5 `127.0.0.1:1080`.
+На **Android в Root режиме** для работы с VPN- или Tor-клиентом так же никаких действий в VPN-клиенте не требуется (не нужно настраивать никакой локальный SOCKS5-прокси или добавлять Igareck AntiDPI в список исключений обработки). Root режим обрабатывает трафик на уровне системы, работа аналогична компьютерным версиям (но ближе всего к **Linux**).
+
+На **Android в Обычном режиме (Сетевой модуль)** VPN- или Tor-клиент уже подключаются к локальному SOCKS5 прокси. Адрес по умолчанию — `127.0.0.1:1080`. 
 
 ### **`Какие есть стратегии? Что за Golden и Silver разделения в таблице?`**
 
@@ -79,7 +81,7 @@ Tor-мосты после запуска **Igareck AntiDPI**, например, 
 
 В компьютерные версии подобный функционал будет добавлен позже, пока что там только TCP-стратегии.
 
-Для работы голосовых звонков в Android обе галочки `UDP через SOCKS` и `Discord/STUN` должны быть активированы, стратегии выбирайте из списка имеющихся.
+Для прямых голосовых звонков в обычном режиме включите «UDP через SOCKS» и «Discord/STUN». В Root-режиме включите «UDP» и «Discord/STUN». Выберите стратегии в обоих списках.
 
 После смены стратегии не забывайте повторно нажимать круглую кнопку `Применить`.
 
@@ -105,31 +107,42 @@ Tor-мосты после запуска **Igareck AntiDPI**, например, 
 
 ### `Какие платформы поддерживает?`
 
-**[Android 11+](https://github.com/igareck/anti-dpi-for-russia/releases)** ★ **[Windows 10/11 x64](https://github.com/igareck/anti-dpi-for-russia/releases)** ★ **[Linux Ubuntu/Debian x64](https://github.com/igareck/anti-dpi-for-russia/releases)** 
+**[Android 8+](https://github.com/igareck/anti-dpi-for-russia/releases)** ★ **[Windows 10/11 x64](https://github.com/igareck/anti-dpi-for-russia/releases)** ★ **[Linux Ubuntu/Debian x64](https://github.com/igareck/anti-dpi-for-russia/releases)** 
 
 ---
 
 ## Инструкции по установке и запуску
 
-## `Android 11+`
+## `Android 8+`
 
 <details>
 <summary><code> Нажмите чтобы открыть </code></summary>
 
 ㋡
 
-**Универсальный APK `Igareck_AntiDPI_v1.1_Android_11+_Universal.apk`** подходит для Android 11 и новее на `arm64-v8a`, `armeabi-v7a` и `x86_64`.
+**Универсальный APK `Igareck_AntiDPI_v2.0_Android_8+_Universal.apk`** подходит для Android 8 и новее на `arm64-v8a`, `armeabi-v7a` и `x86_64`.
 
-Igareck AntiDPI принимает трафик на локальном SOCKS5, к которому подключается VPN/Tor-клиент. Порт по умолчанию — `1080`.
+**Igareck AntiDPI работает в одном из 2-х режимов: Обычный (через активацию Сетевого Модуля) и Root.**
+
+**В Обычном режиме** VPN- или Tor-клиент подключается к локальному SOCKS5 Igareck. Порт по умолчанию — `1080`. Активация по Wi-Fi доступна с Android 11, по USB — с Android 8.
+
+**Для Root режима** нужен root-доступ и поддержка NFQUEUE. Откройте «Root режим» в главном меню и разрешите приложению root-доступ. Root режим доступен с Android 8.
 
 
 ### 1. Установите APK
 
-**[Скачайте Android v1.1 (APK)](https://github.com/igareck/anti-dpi-for-russia/releases/tag/v1.3)**
+**[Скачайте Android v2.0 (APK)](https://github.com/igareck/anti-dpi-for-russia/releases/tag/v2.0)**
 
  Откройте загруженный APK на Android и подтвердите установку. Если Android попросит разрешить установку из этого источника, то выдайте разрешение приложению.
 
-### 2. Активируйте сетевой модуль
+### 2. Активируйте один из режимов работы (Обычный или Root)
+
+### 2.1. Обычный режим (через активацию Сетевого модуля)  
+
+<details>
+<summary><code> Нажмите чтобы открыть </code></summary>
+
+㋡
 
 Чтобы запустить стратегии, необходимо активировать «Режим разработчика» в настройках Android, а затем «Сетевой модуль» из главного меню.
 
@@ -160,30 +173,99 @@ Igareck AntiDPI принимает трафик на локальном SOCKS5, 
 
 **Все шаги подробно расписаны в разделе `Сетевой модуль` → `Активация через USB (если нет Wi-Fi, при наличии ПК)` в самом приложении.**
 
-### 3. Настройте клиент и запустите стратегию
+---
 
-1. Откройте раздел `Инструкции` в приложении Android и выберите свой клиент.
+</details>
+
+### 2.2. Root режим (альтернативно)
+
+<details>
+<summary><code> Нажмите чтобы открыть </code></summary>
+
+㋡
+
+**Требуется предварительно настроенный Root-доступ на устройстве, без которого Root режим работать не будет.**
+
+Root режим работает аналогично версиям на ПК, обрабатывая трафик в фоне. Не требует режима разработчика и Wi-Fi/USB-отладки. Не требует специальных настроек и SOCKS5 локальной конфигурации на стороне VPN-клиента.
+
+Root режим доступен на Android 8 и новее. 
+
+**Решения для получения Root-доступа: Magisk и KernelSU.**
+
+**Для работы нужны права суперпользователя.**
+
+Внимание! Перед установкой Magisk или KernelSU сделайте резервную копию устройства, сохраните фотографии, документы и другие важные данные.
+Разблокировка загрузчика (запуск изменённой версии Android) приводит к сбросу устройства до заводских настроек.
+
+**1. Подготовьте root-доступ.**
+
+Если на устройстве уже работает Magisk или KernelSU, переходите к 
+пункту 2.
+
+**Magisk.** Скачайте APK, возьмите загрузочный образ из прошивки для вашей 
+модели и версии системы, затем пропатчите его в приложении Magisk. 
+Установите полученный образ по инструкции для вашего устройства. 
+
+[Скачать Magisk](https://github.com/topjohnwu/Magisk/releases) · [Инструкция по установке](https://topjohnwu.github.io/Magisk/install.html)
+
+**KernelSU.** Скачайте KernelSU Manager и проверьте совместимость ядра. 
+Если устройство поддерживается, подготовьте загрузочный образ в 
+менеджере и установите его по официальному руководству. 
+
+[Скачать KernelSU Manager](https://github.com/tiann/KernelSU/releases) · [Инструкция по установке](https://kernelsu.org/ru_RU/guide/installation.html)
+
+**2. Настройте Root режим.**
+
+Если работает Обычный Режим, остановите его. 
+На главном экране откройте «Root режим». Для первого запуска оставьте 
+«Сетевой интерфейс» в режиме «Авто», а в обоих полях «Порты назначения TCP» и «Порты назначения UDP» значения «all». Если нужно ограничить обработку, укажите один порт, например 443, или диапазон, например 1000-2000.
+
+**3. Активируйте Root режим и разрешите root-доступ.**
+
+**Magisk.** В Igareck AntiDPI нажмите «Активировать». Если Magisk запросит разрешение на root-доступ для приложения, подтвердите его.
+
+**KernelSU.** Заранее откройте «KernelSU Manager» - «Суперпользователь» - «Igareck AntiDPI» и разрешите root-доступ. Затем вернитесь в AntiDPI и нажмите «Активировать». 
+
+**Дождитесь надписи `«Root режим активен»`.**
+
+---
+
+</details>
+
+### 3. Настройте клиент, запустите стратегию и включите VPN
+
+1. **Настройте клиент для Обычного Режима**
+
+   Откройте раздел `Инструкции` для Обычного Режима в приложении Android и выберите свой клиент.
 
    Внесите Igareck AntiDPI в список исключений обработки VPN-клиентом, чтобы избежать зацикливания трафика.
 
-   Добавьте локальный профиль SOCKS5 по адресу `127.0.0.1:1080`
+   Добавьте локальный профиль SOCKS5. Адрес по умолчанию — `127.0.0.1:1080`. Если вы поменяли порт в Igareck, укажите его в клиенте.
 
    Настройте VPN-клиент для доступа к сайтам через VPN или напрямую.
 
-2. Начните с группы Golden и выберите TCP-стратегию. Нажмите круглую кнопку запуска, чтобы запустить или применить стратегию.
-Если поменяли стратегию - нажмите на круглую кнопку повторно - это применит новую стратегию.
+2. **Настройте клиент для Root режима** (альтернативно) 
+
+   В режиме Root никаких дополнительных специальных настроек и SOCKS5 локальной конфигурации на стороне VPN-клиента не требуется.
+
+3. **Запустите стратегию**
+
+   Начните с группы Golden и выберите TCP-стратегию. Нажмите круглую кнопку запуска, чтобы запустить или применить стратегию.
+   Если поменяли стратегию - нажмите на круглую кнопку повторно - это применит новую стратегию.
 
    Для прямых голосовых звонков Discord включите «UDP через SOCKS» и «Discord/STUN», затем выберите обе стратегии.
 
-3. В меню `«Проверка сайтов»` можно проверить TCP-стратегии на прямой доступ к YouTube, Discord, LinkedIn, Facebook, X и Threads. Отключите VPN-клиент на время проверки. 
+4. **Запустите VPN/Tor-клиент или проверьте сайты на прямой доступ** 
 
-   Для VPN и Tor сравнивайте работу узлов или мостов в своём клиенте независимо от результатов проверки сайтов.
+   В меню `«Проверка сайтов»` можно проверить TCP-стратегии на прямой доступ к YouTube, Discord, LinkedIn, Facebook, X и Threads в обоих режимах. Отключите VPN-клиент на время проверки.
+
+   Для VPN и Tor сравнивайте работу конфигураций или мостов в своём клиенте независимо от результатов проверки сайтов.
 
    Результаты сайтов и работоспособность конфигураций VPN/Tor не зависят друг от друга.
 
-4. Кнопка «Стоп» останавливает работу стратегии. Для выключения самого сетевого модуля используйте `«Сетевой модуль» → «Остановить сетевой модуль»`. 
+5. Кнопка «Стоп» останавливает работу стратегии. Для выключения самого сетевого модуля используйте `«Сетевой модуль» → «Остановить сетевой модуль»`. 
 
-5. В разделе `«Логи и лицензии»` доступны диагностика, экспорт журнала и полные тексты лицензий.
+6. В разделе `«Логи и лицензии»` доступны диагностика, экспорт журнала и полные тексты лицензий.
 
 </details>
 

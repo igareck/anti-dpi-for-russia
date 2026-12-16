@@ -3,11 +3,12 @@ package com.igareck.antidpi;
 import android.app.*;
 import android.content.*;
 import android.os.*;
+import android.widget.Toast;
 import java.util.concurrent.*;
 
 /** User-started foreground pairing, including safe cancellation from every state. */
 public final class AdbActivationService extends Service {
- static final String SEARCH="adb.search",PAIR="adb.pair",ACTIVATE="adb.activate",USB="adb.usb",RELEASE="adb.release",CANCEL="adb.cancel",CODE="pairing_code";
+ static final String SEARCH="adb.search",PAIR="adb.pair",ACTIVATE="adb.activate",USB="adb.usb",CANCEL="adb.cancel",CODE="pairing_code";
  static final String CHANNEL="adb_activation_pairing_v2";private static final int NOTICE=92;
  private final Handler main=new Handler(Looper.getMainLooper());
  private final ExecutorService work=Executors.newSingleThreadExecutor();
@@ -43,28 +44,42 @@ public final class AdbActivationService extends Service {
   // Even CANCEL/null starts may arrive via startForegroundService: promote first.
   startForeground(NOTICE,notification(false));
   latestStartId=startId;
+  if(ProxyService.isReleasingModule()){
+   if(!operation){stopForeground(STOP_FOREGROUND_REMOVE);stopSelfResult(startId);}
+   return START_NOT_STICKY;
+  }
   String action=intent==null?CANCEL:intent.getAction();
   if(CANCEL.equals(action)){revision++;pairingRequested=false;EmbeddedAdb.cancel();stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return START_NOT_STICKY;}
+  if(ModeSelection.rootSelected(this)){
+   Toast.makeText(this,UiLanguage.choose(this,ModeSelection.STOP_ROOT,
+       ModeSelection.STOP_ROOT_EN),Toast.LENGTH_LONG).show();
+   stopForeground(STOP_FOREGROUND_REMOVE);stopSelfResult(startId);return START_NOT_STICKY;
+  }
   main.removeCallbacks(timeout);main.postDelayed(timeout,300000);main.removeCallbacks(refresh);main.post(refresh);
-  if(RELEASE.equals(action))ServiceRestoration.pause(this);
-  else if(PAIR.equals(action)||ACTIVATE.equals(action)||USB.equals(action))ServiceRestoration.manual(this);
+  if(PAIR.equals(action)||ACTIVATE.equals(action)||USB.equals(action))ServiceRestoration.manual(this);
   else if(SEARCH.equals(action))ServiceRestoration.cancelCurrent();
   if(SEARCH.equals(action)){if(!operation&&!EmbeddedAdb.busy()){revision++;pairingRequested=true;lastPairPort=0;EmbeddedAdb.search();}return START_NOT_STICKY;}
-  if(!PAIR.equals(action)&&!ACTIVATE.equals(action)&&!USB.equals(action)&&!RELEASE.equals(action)){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return START_NOT_STICKY;}
-  if(operation)return START_NOT_STICKY;operation=true;final long own=++revision;
+  if(!PAIR.equals(action)&&!ACTIVATE.equals(action)&&!USB.equals(action)){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return START_NOT_STICKY;}
+  if(operation||!ModeSelection.beginOrdinary(this))return START_NOT_STICKY;
+  operation=true;final long own=++revision;
   Bundle remote=RemoteInput.getResultsFromIntent(intent);CharSequence reply=remote==null?null:remote.getCharSequence(CODE);
   final String code=reply!=null?reply.toString():intent.getStringExtra(CODE);final int port=intent.getIntExtra("pair_port",0);
   intent.removeExtra(CODE);intent.setClipData(null);
-  if(ACTIVATE.equals(action)||USB.equals(action)||RELEASE.equals(action))pairingRequested=false;
+  if(ACTIVATE.equals(action)||USB.equals(action))pairingRequested=false;
   work.execute(()->{
    try{
     if(own!=revision)return;
     if(PAIR.equals(action)){EmbeddedAdb.pair(port,code);pairingRequested=false;}
     if(own!=revision)return;
-    if(USB.equals(action))PacketBridge.activateUsb();else if(RELEASE.equals(action))PacketBridge.shutdownWorker();else PacketBridge.activate();
+    if(USB.equals(action))PacketBridge.activateUsb();
+    else PacketBridge.activate();
     main.post(()->{if(own==revision&&stopSelfResult(latestStartId))stopForeground(STOP_FOREGROUND_REMOVE);});
-   }catch(Throwable e){if(own==revision)EmbeddedAdb.failed(PAIR.equals(action)?"pair-or-activate":"activate",e);}
-   finally{operation=false;}
+   }catch(Throwable e){
+    if(own==revision){
+     EmbeddedAdb.failed(PAIR.equals(action)?"pair-or-activate":"activate",e);
+    }
+   }
+   finally{ModeSelection.endOrdinary();operation=false;}
   });
   return START_NOT_STICKY;
  }

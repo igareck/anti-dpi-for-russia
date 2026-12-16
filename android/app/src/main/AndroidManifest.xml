@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.igareck.antidpi" android:versionCode="59" android:versionName="1.1">
-    <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35" />
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.igareck.antidpi" android:versionCode="92" android:versionName="2.0">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
@@ -11,7 +12,15 @@
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <queries>
+        <package android:name="com.topjohnwu.magisk" />
+        <package android:name="me.weishu.kernelsu" />
+        <package android:name="me.bmax.apatch" />
+    </queries>
     <application android:name="com.igareck.antidpi.App" android:label="Igareck AntiDPI" android:icon="@drawable/launch_art" android:theme="@style/AppTheme" android:allowBackup="false" android:extractNativeLibs="true" android:supportsRtl="true" android:usesCleartextTraffic="false">
+        <receiver android:name="com.igareck.antidpi.UpdateReceiver" android:exported="false">
+            <intent-filter><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter>
+        </receiver>
         <receiver android:name="com.igareck.antidpi.RestorationReceiver" android:exported="false">
             <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter>
         </receiver>
@@ -24,6 +33,10 @@
         <activity android:name="com.igareck.antidpi.WebsiteActivity" android:exported="false" />
         <activity android:name="com.igareck.antidpi.InstructionsActivity" android:exported="false" />
         <activity android:name="com.igareck.antidpi.LogsActivity" android:exported="false" />
+        <activity android:name="com.igareck.antidpi.RootActivity" android:exported="false" />
+        <service android:name="com.igareck.antidpi.RootPacketService" android:exported="false" android:foregroundServiceType="specialUse" android:stopWithTask="false">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-started IPv4 TCP processing with root and NFQUEUE. The user can stop it from the notification." />
+        </service>
         <provider android:name="com.igareck.antidpi.UsbActivationProvider" android:authorities="com.igareck.antidpi.usb" android:exported="true" android:readPermission="android.permission.DUMP" android:grantUriPermissions="false" />
         <receiver android:name="com.igareck.antidpi.WorkerBootstrapReceiver" android:exported="true" android:permission="android.permission.DUMP" />
         <service android:name="com.igareck.antidpi.AdbActivationService" android:exported="false" android:foregroundServiceType="specialUse">

@@ -5,7 +5,9 @@ import android.os.*;
 import java.io.*;
 import java.util.UUID;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import org.json.*;
 import io.github.muntashirakon.adb.AdbStream;
 
@@ -37,9 +39,14 @@ final class EmbeddedAdb {
  private static volatile boolean busy;
  private static volatile int manualPairPort;
  private static final class Pending {
-  final String nonce=UUID.randomUUID().toString(),capability=WorkerChannel.token();
-  final CountDownLatch replied=new CountDownLatch(1);volatile JSONObject descriptor;volatile boolean cancelled;volatile String remoteError="";volatile boolean external,scriptClaimed;
+  String nonce=UUID.randomUUID().toString(),capability=WorkerChannel.token();
+  final CountDownLatch replied=new CountDownLatch(1);
+  final UsbModeChange usbMode;
+  volatile JSONObject descriptor;volatile boolean cancelled;volatile String remoteError="";
+  boolean external,scriptClaimed,retryIssued;
+  Pending(UsbModeChange usbMode){this.usbMode=usbMode;}
  }
+ private static final class UsbModeReconnect extends IOException {}
  static void init(Context owner){synchronized(STATE){if(context!=null)return;context=owner.getApplicationContext();preferences=context.getSharedPreferences("embedded_adb",Context.MODE_PRIVATE);discovery=new AdbDiscovery(context);}}
  static boolean paired(){return preferences!=null&&preferences.getBoolean("paired",false)&&AdbIdentity.exists(context);}
  static boolean canActivate(){return android.os.Build.VERSION.SDK_INT>=30&&paired();}
@@ -52,7 +59,7 @@ final class EmbeddedAdb {
  static boolean searching(){return discovery!=null&&discovery.running();}
  static int wirelessEnabled(){return context==null?-1:WirelessDebugging.enabled(context);}
  static String status(){if(PacketBridge.hasActiveWorker())return "Сетевой модуль активен";if(state.equals("Модуль не активирован")&&paired())return "Сопряжение сохранено";return state.equals("Сетевой модуль активен")&&!PacketBridge.hasActiveWorker()?"Требуется повторная активация":state;}
- static String detail(){if(PacketBridge.hasActiveWorker())return "Сетевой модуль доступен через собственный канал. Wi-Fi-отладка для управления и повторного запуска стратегий не требуется.";if(state.equals("Модуль не активирован")&&paired())return "Включи беспроводную отладку и нажми «Активировать сетевой модуль». Повторный код не нужен.";return state.equals("Сетевой модуль активен")?"Связь с сетевым модулем потеряна. Подключитесь к Wi-Fi или используйте «Запуск через USB».":detail;}
+ static String detail(){if(PacketBridge.hasActiveWorker())return "Сетевой модуль доступен через собственный канал. Wi-Fi-отладка для управления и повторного запуска стратегий не требуется.";if(state.equals("Модуль не активирован")&&paired())return "Включи беспроводную отладку и нажми «Активировать сетевой модуль вручную». Повторный код не нужен.";return state.equals("Сетевой модуль активен")?"Связь с сетевым модулем потеряна. Подключитесь к Wi-Fi или используйте «Запуск через USB».":detail;}
  static void activated(){nextBackgroundEnable=0;ServiceRestoration.activated(context);failureStage="";workerFailure="";stage("Сетевой модуль активен","Управляйте стратегиями с главного экрана.");}
  static int pairPort(){return discovery==null?0:discovery.pairingPort;}
  static int connectPort(){return discovery==null?0:discovery.connectPort;}
@@ -113,19 +120,39 @@ final class EmbeddedAdb {
   return launchWorker(true,()->true);
  }
  static String launchWorker(boolean userRequested)throws Exception{return launchWorker(userRequested,()->true);}
- static String launchWorker(boolean userRequested,java.util.function.BooleanSupplier keep)throws Exception{
+ static String launchWorker(boolean userRequested,BooleanSupplier keep)throws Exception{
+  return launchWorker(userRequested,keep,null);
+ }
+ static String launchWorker(boolean userRequested,BooleanSupplier keep,boolean configureUsb)throws Exception{
+  return launchWorker(userRequested,keep,UsbModeChange.activation(context,configureUsb));
+ }
+ static String launchWorker(boolean userRequested,BooleanSupplier keep,UsbModeChange usbMode)throws Exception{
   synchronized(LAUNCH){
+   long own=generation;
+   if(usbMode!=null)UsbModeChange.report(context,UsbModeChange.NONE);
+   try{return launchWireless(own,userRequested,keep,usbMode);}
+   catch(UsbModeReconnect restart){
+    wanted(own,keep);
+    AppLog.line("USB_MODE","ADB connection interrupted while changing USB configuration; reconnecting");
+    preferences.edit().remove("last_connect_port").apply();
+    return launchWireless(own,userRequested,keep,usbMode);
+   }
+  }
+ }
+ private static String launchWireless(long own,boolean userRequested,BooleanSupplier keep,UsbModeChange usbMode)throws Exception{
+   wanted(own,keep);
    if(context==null||!paired())throw new UserMessage("Открой «Активация сетевого модуля» и выполни сопряжение ADB.");
    if(!keep.getAsBoolean())throw new CancellationException();
    if(!wifiConnected())throw new ActivationRequiredException();
-   final long own=generation;busy=true;workerFailure="";
+   busy=true;workerFailure="";
    // Keep the subscription alive across pairing completion and activation.
    discovery.start();
    stage("Подключение к ADB","Определяется порт подключения этого устройства.");
-   Pending request=new Pending();pending=request;AdbStream stream=null;AdbClient client=null;
+   Pending request=new Pending(usbMode);pending=request;AdbStream stream=null;AdbClient client=null;
    try{
+    boolean reconnectingUsb=usbMode!=null&&usbMode.needsReconnect();
     if(wirelessEnabled()==0&&AutoActivation.automatic(context)&&AutoActivation.permission(context)
-        &&(userRequested||SystemClock.elapsedRealtime()>=nextBackgroundEnable)){
+        &&(userRequested||reconnectingUsb||SystemClock.elapsedRealtime()>=nextBackgroundEnable)){
      stage("Включается отладка","Android может запросить разрешение для текущей Wi-Fi-сети.");
      nextBackgroundEnable=SystemClock.elapsedRealtime()+60000;
      AutoActivation.requestDebugging(context);long enabledUntil=SystemClock.elapsedRealtime()+4000;
@@ -156,8 +183,8 @@ final class EmbeddedAdb {
        discovery.refresh();continue;
       }
       if(refreshed&&!cycleChecked&&now-noCandidateSince>=resetDelay
-         &&(userRequested||canTryUsbRecovery(usbAdbLoss.get(),now))){
-       cycleChecked=true;cycled=restartWireless(own,keep,userRequested);
+         &&(userRequested||reconnectingUsb||canTryUsbRecovery(usbAdbLoss.get(),now))){
+       cycleChecked=true;cycled=restartWireless(own,keep,userRequested||reconnectingUsb);
        if(cycled){
         preferences.edit().putInt("last_connect_port",0).apply();tried.clear();
         noCandidateSince=SystemClock.elapsedRealtime();continue;
@@ -177,47 +204,129 @@ final class EmbeddedAdb {
      AppLog.line("ADB_ENDPOINT_TIMEOUT","wireless_setting="+wirelessEnabled()+"; discovered_port="+connectPort()+"; system_port="+systemPort+"; attempts="+attempts+"; discovery_refresh="+refreshed+"; wireless_cycle="+cycled);
      throw new UserMessage("Доступный TLS-порт ADB не обнаружен. Сопряжение сохранено. Если на главном экране «Отладка по Wi-Fi» видна строка «IP-адрес и порт», введи этот порт вручную. Иначе проверь разрешение для сети, перезапусти отладку или используй USB.");
     }
-    stage("Запускается сетевой модуль","ADB подключён. Запускается сетевой модуль Igareck AntiDPI.");
+    if(usbMode==null)stage("Запускается сетевой модуль","ADB подключён. Запускается сетевой модуль Igareck AntiDPI.");
+    else stage("Настраивается режим USB","ADB подключён. Проверяется системная конфигурация USB.");
     stream=client.openStream("exec:sh");final InputStream output=stream.openInputStream();
-    Thread drain=new Thread(()->{try{byte[] b=new byte[2048];StringBuilder line=new StringBuilder();boolean overflow=false;int count;while((count=output.read(b))>=0){for(int i=0;i<count;i++){int c=b[i]&255;if(c==10){String marker=line.toString();if(!overflow&&(WorkerFailure.valid(marker)||marker.equals("IGARECK_ADB_UID_ERROR"))){if(request.remoteError.isEmpty())request.remoteError=marker;request.replied.countDown();AppLog.line("ADB_BOOTSTRAP",marker);}line.setLength(0);overflow=false;}else if(line.length()<160)line.append((char)c);else overflow=true;}}}catch(IOException ignored){}},"adb-bootstrap-output");drain.setDaemon(true);drain.start();
-    android.content.pm.ApplicationInfo app=AppIdentity.resolve(context);
-    String script=AdbBootstrap.script(app.sourceDir,app.nativeLibraryDir,app.uid,request.capability,request.nonce,android.os.Process.is64Bit());
+    AtomicBoolean streamEnded=new AtomicBoolean();
+    Thread drain=new Thread(()->{try{byte[] b=new byte[2048];StringBuilder line=new StringBuilder();boolean overflow=false;int count;while((count=output.read(b))>=0){for(int i=0;i<count;i++){int c=b[i]&255;if(c==10){String marker=line.toString();if(!overflow&&(WorkerFailure.valid(marker)||marker.equals("IGARECK_ADB_UID_ERROR"))){if(request.remoteError.isEmpty())request.remoteError=marker;request.replied.countDown();AppLog.line("ADB_BOOTSTRAP",marker);}line.setLength(0);overflow=false;}else if(line.length()<160)line.append((char)c);else overflow=true;}}}catch(IOException ignored){}finally{streamEnded.set(true);}},"adb-bootstrap-output");drain.setDaemon(true);drain.start();
+    String script=bootstrapScript(request);
     OutputStream input=stream.openOutputStream();input.write(script.getBytes("UTF-8"));input.flush();
     long until=SystemClock.elapsedRealtime()+25000;
-    while(!request.replied.await(100,TimeUnit.MILLISECONDS)){wanted(own);if(!keep.getAsBoolean())throw new CancellationException();if(SystemClock.elapsedRealtime()>until)throw new UserMessage("Сетевой модуль не подтвердил запуск. Проверь беспроводную отладку и экспортируй журнал для диагностики.");}
-    wanted(own);if(!keep.getAsBoolean())throw new CancellationException();if(!request.remoteError.isEmpty()){workerFailure=request.remoteError;throw new UserMessage(WorkerFailure.description(request.remoteError));}if(request.cancelled||request.descriptor==null)throw new CancellationException("Activation cancelled");
+    while(!request.replied.await(100,TimeUnit.MILLISECONDS)){
+     wanted(own,keep);
+     if(usbMode!=null&&streamEnded.get()){
+      if(usbMode.needsReconnect())throw new UsbModeReconnect();
+      if(usbMode.restoreOnly()){usbMode.finish(context,UsbModeChange.UNVERIFIED);return null;}
+     }
+     if(SystemClock.elapsedRealtime()>until){
+      if(usbMode!=null&&usbMode.needsReconnect())throw new UsbModeReconnect();
+      throw new UserMessage("Сетевой модуль не подтвердил запуск. Проверь беспроводную отладку и экспортируй журнал для диагностики.");
+     }
+    }
+    wanted(own,keep);
+    if(!request.remoteError.isEmpty()){workerFailure=request.remoteError;throw new UserMessage(WorkerFailure.description(request.remoteError));}
+    if(usbMode!=null&&usbMode.restoreOnly()&&usbMode.finished())return null;
+    if(request.cancelled||request.descriptor==null)throw new CancellationException("Activation cancelled");
     // The OS enforces DUMP on the explicit bootstrap receiver; the receipt is MAC-bound.
     stage("Подтверждение сетевого модуля","Проверяется защищённый канал управления.");
     return request.descriptor.toString();
    }finally{
     endSearch();pending=null;active=null;busy=false;if(stream!=null)try{stream.close();}catch(Exception ignored){}if(client!=null)try{client.close();}catch(Exception ignored){}
    }
-  }
  }
- static String launchUsbWorker()throws Exception{
+ static void restoreUsbMode(boolean usb,BooleanSupplier keep)throws Exception{
+  if(!UsbModeChange.hasBackup(context))return;
+  UsbModeChange restore=UsbModeChange.restoration(context);
+  try{
+   if(usb)launchUsbWorker(restore,keep);
+   else launchWorker(true,keep,restore);
+  }catch(Exception unavailable){
+   UsbModeChange.report(context,UsbModeChange.UNVERIFIED);
+   throw unavailable;
+  }
+  state=PacketBridge.hasActiveWorker()?"Сетевой модуль активен":paired()?"Сопряжение сохранено":"Модуль не активирован";
+  detail=UsbModeChange.RESTORED.equals(UsbModeChange.result(context))
+      ?"Прежний режим USB восстановлен.":"Восстановление режима USB не подтверждено.";
+ }
+ static String launchUsbWorker()throws Exception{return launchUsbWorker(null,()->true);}
+ static String launchUsbWorker(boolean configureUsb)throws Exception{
+  return launchUsbWorker(UsbModeChange.activation(context,configureUsb),()->true);
+ }
+ static String launchUsbWorker(UsbModeChange usbMode,BooleanSupplier keep)throws Exception{
   synchronized(LAUNCH){
    if(context==null)throw new IOException("Application is not initialized");
-   long own=generation;workerFailure="";Pending request=new Pending();request.external=true;pending=request;busy=true;
+   long own=generation;workerFailure="";
+   wanted(own,keep);
+   if(usbMode!=null)UsbModeChange.report(context,UsbModeChange.NONE);
+   Pending request=new Pending(usbMode);request.external=true;pending=request;busy=true;
    stage("Ожидается USB-команда","Подключи устройство к компьютеру, разреши USB-отладку и выполни скопированную команду ADB. Ожидание до трёх минут.");
    try{long until=SystemClock.elapsedRealtime()+180000;
-    while(!request.replied.await(100,TimeUnit.MILLISECONDS)){wanted(own);if(SystemClock.elapsedRealtime()>until)throw new UserMessage("Время USB-запуска истекло. Нажми «Запуск через USB» и повтори команду.");}
-    wanted(own);if(request.cancelled||request.descriptor==null)throw new CancellationException();
+    while(!request.replied.await(100,TimeUnit.MILLISECONDS)){wanted(own,keep);if(SystemClock.elapsedRealtime()>until)throw new UserMessage("Время USB-запуска истекло. Нажми «Запуск через USB» и повтори команду.");}
+    wanted(own,keep);
+    if(usbMode!=null&&usbMode.restoreOnly()&&usbMode.finished())return null;
+    if(request.cancelled||request.descriptor==null)throw new CancellationException();
     return request.descriptor.toString();
    }finally{if(pending==request)pending=null;busy=false;}
   }
  }
  static String usbScript()throws Exception{
   Pending p=pending;if(p==null||!p.external||p.cancelled)throw new IOException("No pending USB activation");
-  synchronized(p){if(pending!=p||p.scriptClaimed)throw new IOException("USB script already issued");p.scriptClaimed=true;
-   android.content.pm.ApplicationInfo app=AppIdentity.resolve(context);
-   return AdbBootstrap.script(app.sourceDir,app.nativeLibraryDir,app.uid,p.capability,p.nonce,android.os.Process.is64Bit());
+  synchronized(p){
+   if(pending!=p||p.cancelled||p.replied.getCount()==0)throw new IOException("USB script unavailable");
+   if(p.scriptClaimed){
+    if(p.retryIssued||p.usbMode==null||!p.usbMode.needsReconnect())
+     throw new IOException("USB script already issued");
+    p.retryIssued=true;
+    // The laptop reconnected after the write. Invalidate the previous reply.
+    p.nonce=UUID.randomUUID().toString();p.capability=WorkerChannel.token();
+   }
+   p.scriptClaimed=true;
+   return bootstrapScript(p);
   }
  }
- static void deactivated(){state=paired()?"Сопряжение сохранено":"Модуль не активирован";detail="Сетевой модуль остановлен пользователем. Для нового запуска нажми «Активировать сетевой модуль».";}
+ private static String bootstrapScript(Pending p)throws Exception{
+  android.content.pm.ApplicationInfo app=AppIdentity.resolve(context);
+  boolean configureUsb=p.usbMode!=null;
+  return AdbBootstrap.script(app.sourceDir,app.uid,p.capability,p.nonce,
+      android.os.Process.is64Bit(),configureUsb,configureUsb&&p.usbMode.restoreOnly());
+ }
+ static boolean usbModeUsesWiredReconnect(){
+  Pending p=pending;
+  return p!=null&&p.external&&!p.cancelled&&p.replied.getCount()!=0&&p.usbMode!=null;
+ }
+ static Bundle usbModeCall(String action,Bundle data){
+  Pending p=pending;
+  if(p==null||p.usbMode==null)throw new SecurityException("No pending USB mode operation");
+  synchronized(p){
+   if(pending!=p||p.cancelled||p.replied.getCount()==0||
+       !p.nonce.equals(data.getString("nonce"))||
+       !WorkerChannel.equal(p.capability,data.getString("capability","")))
+    throw new SecurityException("Unexpected USB mode request");
+   switch(action==null?"":action){
+    case "plan":return p.usbMode.plan(context,data);
+    case "verify":p.usbMode.verify(context,data);break;
+    case "unavailable":
+     String failure=data.getString("failure","");
+     if(failure.matches("[a-z_]+/[A-Za-z0-9_]{1,64}"))AppLog.line("USB_MODE","Android command failed at "+failure);
+     p.usbMode.finish(context,UsbModeChange.UNAVAILABLE);break;
+    default:throw new SecurityException("Unexpected USB mode action");
+   }
+   if(p.usbMode.restoreOnly())p.replied.countDown();
+   return new Bundle();
+  }
+ }
+ static void deactivated(){state=paired()?"Сопряжение сохранено":"Модуль не активирован";detail="Сетевой модуль остановлен пользователем. Для нового запуска нажми «Активировать сетевой модуль вручную».";}
  static void bootstrapReply(String nonce,String descriptor,String auth){
   Pending p=pending;if(p==null||p.cancelled)return;
-  try{JSONObject value=AdbBootstrap.verify(p.capability,p.nonce,nonce,descriptor,auth);if(pending==p&&!p.cancelled){p.descriptor=value;p.replied.countDown();}}
-  catch(Exception ignored){AppLog.line("ADB_BOOTSTRAP","Rejected stale or unauthenticated bootstrap receipt");}
+  synchronized(p){
+   try{
+    JSONObject value=AdbBootstrap.verify(p.capability,p.nonce,nonce,descriptor,auth);
+    if(pending==p&&!p.cancelled&&p.replied.getCount()!=0){
+     if(p.usbMode!=null)p.usbMode.finish(context,UsbModeChange.UNVERIFIED);
+     p.descriptor=value;p.replied.countDown();
+    }
+   }catch(Exception ignored){AppLog.line("ADB_BOOTSTRAP","Rejected stale or unauthenticated bootstrap receipt");}
+  }
  }
  static void cancel(){generation++;Pending p=pending;if(p!=null){p.cancelled=true;p.replied.countDown();}AdbClient c=active;if(c!=null)new Thread(()->{try{c.close();}catch(Exception ignored){}},"adb-cancel").start();endSearch();if(PacketBridge.hasActiveWorker()){state="Сетевой модуль активен";detail="Отменены только поиск и активация. Активный сетевой модуль сохранён; для остановки движка нажми Стоп.";}else{state=paired()?"Сопряжение сохранено":"Модуль не активирован";detail="Активация отменена.";}}
  static String snapshot(){try{return new JSONObject().put("paired",paired()).put("state",PacketBridge.hasActiveWorker()?"Сетевой модуль активен":status()).put("activation_operation_state",status()).put("detail",detail()).put("worker_active",PacketBridge.hasActiveWorker()).put("wireless_debugging_enabled",wirelessEnabled()).put("activation_options",new JSONObject(AutoActivation.snapshot(context))).put("service_restoration",new JSONObject(ServiceRestoration.snapshot(context))).put("discovery",new JSONObject(discovery==null?"{}":discovery.snapshot())).put("busy",busy).put("error_type",lastError).put("failure_stage",failureStage).put("worker_failure",workerFailure).put("pair_port_discovered",pairPort()!=0).put("connect_port_discovered",connectPort()!=0).put("local_device_only",true).put("external_shizuku_required",false).toString();}catch(Exception e){return "{}";}}

@@ -90,10 +90,10 @@ public final class RecoveryHarness {
    File root=root();Host old=new Host();old.ticks.put(101,"10");String instance=id(),epoch=id();PacketRecovery first=manager(root,epoch,old);
    File dir=first.begin(instance);JSONObject owner=new JSONObject(Files.readString(new File(dir,"owner.json").toPath()));
    check(owner.getString("instance").equals(instance)&&!owner.getBoolean("visibility_requested"),"initial owner record");
-   first.checkpoint(dir,"testtap17",true);first.close();Host next=new Host();next.pid=102;
+   first.checkpoint(dir,"testtap17",true);first.close();Host next=new Host();next.pid=102;next.iface="eth0";
    PacketRecovery second=manager(root,id(),next);JSONObject proof=second.sweep(instance,epoch);
    check(proof.getBoolean("verified")&&proof.getString("previous_instance").equals(instance)&&proof.getString("previous_service_epoch").equals(epoch),"matching recovery proof");
-   check(next.restores==1&&!dir.exists(),"abandoned journal was not cleaned");second.close();
+   check(next.restores==1&&!dir.exists()&&next.iface.equals("eth0"),"abandoned journal was not cleaned independently of Ethernet");second.close();
   });
   test("UUID Lua workspace without a journal migrates without deleting another UID",()->{
    File root=root();String instance=id(),epoch=id();File own=legacy(root,instance),other=new File(root,"igareck-antidpi-99999-"+id());other.mkdir();
@@ -146,9 +146,9 @@ public final class RecoveryHarness {
    Host host=new Host();PacketRecovery recovery=manager(root,id(),host);rejected(()->recovery.sweep(instance,id()));
    check(host.restores==0&&Files.readString(new File(outside,"zapret-lib.lua").toPath()).equals("keep"),"Recovery followed foreign workspace");recovery.close();
   });
-  test("empty recovery has no global network side effects",()->{
-   Host host=new Host();PacketRecovery recovery=manager(root(),id(),host);JSONObject proof=recovery.sweep(null,null);
-   check(proof.getBoolean("verified")&&proof.getJSONArray("removed_instances").length()==0&&host.restores==0,"Clean bootstrap changed network state");recovery.close();
+  test("clean startup accepts Ethernet without changing the existing interface",()->{
+   Host host=new Host();host.iface="eth0";PacketRecovery recovery=manager(root(),id(),host);JSONObject proof=recovery.sweep(null,null);
+   check(proof.getBoolean("verified")&&proof.getJSONArray("removed_instances").length()==0&&host.restores==0&&host.iface.equals("eth0"),"Clean bootstrap changed network state");recovery.close();
   });
   test("app process restart can sweep orphan without any saved IPC snapshot",()->{
    File root=root();String instance=id(),epoch=id();Host host=new Host();PacketRecovery recovery=manager(root,epoch,host);File dir=recovery.begin(instance);recovery.checkpoint(dir,"testtap9",true);recovery.close();

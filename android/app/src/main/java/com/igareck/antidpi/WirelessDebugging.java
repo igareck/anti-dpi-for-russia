@@ -20,7 +20,7 @@ final class WirelessDebugging {
  }
  static String guidance(boolean worker,int enabled){
   if(worker)return enabled==0?"Движок и «Стоп» работают через локальный канал. Отладка потребуется для нового запуска модуля.":"Движок и «Стоп» работают через локальный канал.";
-  return enabled==0?unavailable(enabled):"Для запуска нажмите «Активировать сетевой модуль». После перезапуска отладки порт может измениться.";
+  return enabled==0?unavailable(enabled):"Для запуска нажмите «Активировать сетевой модуль вручную». После перезапуска отладки порт может измениться.";
  }
  private WirelessDebugging(){}
 }

@@ -6,7 +6,6 @@ import android.net.Uri;
 import android.os.Build;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
-import android.view.WindowInsets;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceError;
 import android.webkit.WebMessage;
@@ -33,7 +32,10 @@ final class DashboardView extends FrameLayout {
     private final Consumer<String> messages;
     private WebView view;
     private WebMessagePort channel;
-    private boolean recovered;
+    private boolean resumed;
+    private boolean rendererRecoveryPending;
+    private boolean rendererRecoveryAttempted;
+    private final Runnable reopenDashboard = this::reopenAfterRendererExit;
     private boolean dropdownOpen;
     private Runnable removeDropdownBack;
 
@@ -41,12 +43,7 @@ final class DashboardView extends FrameLayout {
         super(activity);
         this.messages = messages;
         setDark(ScreenUi.prefersDark(activity));
-        setOnApplyWindowInsetsListener((self, insets) -> {
-            android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            int bottom = Math.max(bars.bottom, insets.getInsets(WindowInsets.Type.ime()).bottom);
-            setPadding(bars.left, bars.top, bars.right, bottom);
-            return insets;
-        });
+        ScreenUi.fitInsets(this);
         open();
     }
 
@@ -68,6 +65,32 @@ final class DashboardView extends FrameLayout {
 
     void pressFeedback() {
         performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+    }
+
+    void setResumed(boolean resumed) {
+        this.resumed = resumed;
+        if (!resumed) removeCallbacks(reopenDashboard);
+        else if (rendererRecoveryPending) post(reopenDashboard);
+    }
+
+    void pageReady() {
+        if (rendererRecoveryAttempted) {
+            rendererRecoveryAttempted = false;
+            AppLog.line("DASHBOARD", "Main screen restored after WebView renderer exit");
+        }
+    }
+
+    private void reopenAfterRendererExit() {
+        if (!resumed || !rendererRecoveryPending) return;
+        rendererRecoveryPending = false;
+        rendererRecoveryAttempted = true;
+        try {
+            open();
+        } catch (RuntimeException e) {
+            AppLog.error("Dashboard renderer recovery", e);
+            destroy();
+            ((MainActivity)getContext()).dashboardUnavailable();
+        }
     }
 
     void dropdownChanged(boolean open) {
@@ -101,11 +124,11 @@ final class DashboardView extends FrameLayout {
     private void open() {
         final WebView web = new WebView(getContext());
         view = web;
-        web.setForceDarkAllowed(false);
+        if (Build.VERSION.SDK_INT >= 29) web.setForceDarkAllowed(false);
         WebSettings settings = web.getSettings();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             settings.setAlgorithmicDarkeningAllowed(false);
-        } else {
+        } else if (Build.VERSION.SDK_INT >= 29) {
             settings.setForceDark(WebSettings.FORCE_DARK_OFF);
         }
         settings.setJavaScriptEnabled(true);
@@ -145,13 +168,13 @@ final class DashboardView extends FrameLayout {
 
             @Override public boolean onRenderProcessGone(WebView sender, RenderProcessGoneDetail detail) {
                 if (view != sender) return true;
-                AppLog.line("DASHBOARD", "WebView renderer exited; crashed=" + detail.didCrash());
+                AppLog.line("DASHBOARD", "WebView renderer exited; crashed=" + detail.didCrash() + "; resumed=" + resumed);
                 destroy();
-                if (!recovered) {
-                    recovered = true;
-                    post(DashboardView.this::open);
-                } else {
+                if (resumed && rendererRecoveryAttempted) {
                     ((MainActivity)getContext()).dashboardUnavailable();
+                } else {
+                    rendererRecoveryPending = true;
+                    if (resumed) post(reopenDashboard);
                 }
                 return true;
             }
@@ -198,6 +221,8 @@ final class DashboardView extends FrameLayout {
     }
 
     void destroy() {
+        removeCallbacks(reopenDashboard);
+        rendererRecoveryPending = false;
         closeChannel();
         if (view == null) return;
         removeView(view);

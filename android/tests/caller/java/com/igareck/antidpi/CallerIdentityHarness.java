@@ -107,6 +107,7 @@ public final class CallerIdentityHarness {
    for(int i=0;i<lines.length();i++)seen.add(lines.getString(i).split(" ",2)[0]);
   }
   check(seen.size()==256&&chunks>1,"Chunked log transfer lost queued lines");
-  System.out.println(new JSONObject().put("passed",true).put("checks",checks).put("old_and_new_app_uid_differ",true).put("old_app_absent_also_passes",true).put("foreign_uid_rejected",true).put("scope","Actual NativePacketService + actual TapSession; host Binder UID/Android manager/descriptor fixtures. No physical Android Binder or SELinux claim."));
+  int ethernetPreflight=TapCleanupHarness.checkEthernetPreflight();
+  System.out.println(new JSONObject().put("passed",true).put("checks",checks).put("ethernet_preflight_checks",ethernetPreflight).put("old_and_new_app_uid_differ",true).put("old_app_absent_also_passes",true).put("foreign_uid_rejected",true).put("scope","Actual NativePacketService + actual TapSession; host Binder UID/Android manager/descriptor fixtures. No physical Android Binder or SELinux claim."));
  }
 }

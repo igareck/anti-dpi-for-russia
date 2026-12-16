@@ -21,6 +21,8 @@ import org.json.*;
 
 /** Durable ownership journal. A new helper verifies current resources, not old IPC receipts. */
 final class PacketRecovery implements AutoCloseable {
+ private static boolean isTestInterface(String name){return name.startsWith("testtap")||name.startsWith("testtun");}
+
  interface Host {
   int pid(); String startTicks(int pid)throws Exception;
   List<Integer> nativePids(String instance)throws Exception;
@@ -64,7 +66,7 @@ final class PacketRecovery implements AutoCloseable {
    if(all==null)throw new IOException("Cannot enumerate network interfaces");
    while(all.hasMoreElements()){
     String name=all.nextElement().getName();
-    if(name.startsWith("testtap")||name.startsWith("testtun")||name.matches("eth[0-9]+"))result.add(name);
+    if(isTestInterface(name)||name.matches("eth[0-9]+"))result.add(name);
    }
    return result;
   }
@@ -167,7 +169,7 @@ final class PacketRecovery implements AutoCloseable {
   }
   // The TAP may have been created just before the journal checkpoint. Until
   // the test interfaces are gone, their descriptors may still be in use.
-  awaitAbsent(owned,n->n.startsWith("testtap")||n.startsWith("testtun"));
+  awaitAbsent(owned,PacketRecovery::isTestInterface);
   if(owner!=null&&owner.getBoolean("visibility_requested"))host.restoreVisibility();
   remove(dir);
  }
@@ -204,7 +206,10 @@ final class PacketRecovery implements AutoCloseable {
   }
   Set<String> ids=new LinkedHashSet<>();if(explicit)ids.add(expectedInstance);
   for(File f:dirs)ids.add(f.getName().substring(prefix().length()));
-  awaitAbsent(ids,n->true);
+  // Igareck creates test TAPs. Ordinary Ethernet may already be present on a
+  // clean system. Retain the broader gate for workspaces lacking a journal.
+  boolean legacyWorkspace=owners.containsValue(null);
+  awaitAbsent(ids,name->legacyWorkspace||isTestInterface(name));
   boolean visibility=false;
   // If a workspace has no journal, its exact UUID and Lua filenames
   // are still scoped to this application UID. Never stop all Ethernet tethering.

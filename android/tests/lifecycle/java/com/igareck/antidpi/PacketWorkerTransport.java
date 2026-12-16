@@ -11,6 +11,7 @@ final class PacketWorkerTransport extends ITransportService.Stub {
  void detach(){}
  void confirmRetention(){}
  void shutdown(){t.die();}
+ long restoreUsbProfile(long profile){return t.restoreUsbProfile(profile);}
  public int getUid(){return 2000;}
  public String status()throws Exception{return t.status();}
  public String drainLogs()throws Exception{return t.drainLogs();}

@@ -23,16 +23,21 @@ public final class YoutubeHarness {
  static byte[] normal(byte[] b){return response(200,"Content-Type: text/html\r\nContent-Length: "+b.length,b);}
  static final class Fixture implements AutoCloseable {
   final ServerSocket server=new ServerSocket(0,5,InetAddress.getByName("127.0.0.1"));final AtomicInteger accepted=new AtomicInteger();final SSLContext ctx;
-  volatile boolean closed;byte[] data;int stall;boolean firstClose,redirect;final List<Socket> sockets=new CopyOnWriteArrayList<>();
-  Fixture(SSLContext ctx,byte[] response)throws Exception{this.ctx=ctx;data=response;
+  volatile boolean closed;byte[] data;int stall;boolean firstClose,redirect;final boolean socks;final List<Socket> sockets=new CopyOnWriteArrayList<>();
+  Fixture(SSLContext ctx,byte[] response)throws Exception{this(ctx,response,true);}
+  Fixture(SSLContext ctx,byte[] response,boolean socks)throws Exception{this.ctx=ctx;data=response;this.socks=socks;
    Thread listener=new Thread(()->{while(!closed)try{Socket socket=server.accept();sockets.add(socket);int n=accepted.incrementAndGet();Thread t=new Thread(()->serve(socket,n));t.setDaemon(true);t.start();}catch(IOException e){if(!closed)throw new RuntimeException(e);}});listener.setDaemon(true);listener.start();
   }
-  void serve(Socket raw,int n){try(Socket s=raw){s.setSoTimeout(2000);DataInputStream in=new DataInputStream(s.getInputStream());byte[] greeting=new byte[3];in.readFully(greeting);s.getOutputStream().write(new byte[]{5,0});
-   byte[] request=new byte[4];in.readFully(request);
-   if(!Arrays.equals(request,new byte[]{5,1,0,1}))throw new IOException("Expected numeric IPv4 SOCKS CONNECT");
-   byte[] host=new byte[4];in.readFully(host);in.readUnsignedShort();
-   if(!Arrays.equals(host,new byte[]{9,9,9,9}))throw new IOException("Wrong address from the resolver fixture");
-   s.getOutputStream().write(new byte[]{5,0,0,1,127,0,0,1,1,1});
+  void serve(Socket raw,int n){try(Socket s=raw){s.setSoTimeout(2000);
+   if(socks){
+    DataInputStream in=new DataInputStream(s.getInputStream());
+    byte[] greeting=new byte[3];in.readFully(greeting);s.getOutputStream().write(new byte[]{5,0});
+    byte[] request=new byte[4];in.readFully(request);
+    if(!Arrays.equals(request,new byte[]{5,1,0,1}))throw new IOException("Expected numeric IPv4 SOCKS CONNECT");
+    byte[] host=new byte[4];in.readFully(host);in.readUnsignedShort();
+    if(!Arrays.equals(host,new byte[]{9,9,9,9}))throw new IOException("Wrong address from the resolver fixture");
+    s.getOutputStream().write(new byte[]{5,0,0,1,127,0,0,1,1,1});
+   }
    if(firstClose&&n==1)return;
    try(SSLSocket tls=(SSLSocket)ctx.getSocketFactory().createSocket(s,"localhost",server.getLocalPort(),true)){
     tls.setUseClientMode(false);tls.startHandshake();InputStream req=tls.getInputStream();int state=0;while(state<4){int b=req.read();if(b<0)return;state=(state==0&&b==13)?1:(state==1&&b==10)?2:(state==2&&b==13)?3:(state==3&&b==10)?4:0;}
@@ -68,6 +73,22 @@ public final class YoutubeHarness {
   SSLContext ctx=context(args[0]);
   byte[] padding=new byte[180000];new Random(42).nextBytes(padding);String body="<!doctype html><html><title>YouTube</title><script>ytcfg.set({});</script><p>"+Base64.getEncoder().encodeToString(padding)+"</p></html>";html=body.getBytes(StandardCharsets.UTF_8);
   expect(ctx,"verified HTML threshold",normal(html),"THRESHOLD_REACHED",true);
+  try(Fixture f=new Fixture(ctx,normal(html),false)){
+   AtomicInteger bound=new AtomicInteger();
+   String address="https://www.youtube.com:"+f.server.getLocalPort()+"/";
+   YoutubeProbe.Result direct=YoutubeProbe.probe(0,new YoutubeProbe.Cancellation(),2000,address,
+       ctx.getSocketFactory(),WebTarget.YOUTUBE,(h,c,d)->new byte[]{127,0,0,1},()->{
+        bound.incrementAndGet();
+        Socket socket=new Socket(Proxy.NO_PROXY);
+        socket.bind(new InetSocketAddress(0));
+        return socket;
+       });
+   check(direct.pass&&direct.backend.equals("android-ssl-root")&&bound.get()==1,"Direct Root HTTPS did not reach TLS fixture");
+   YoutubeProbe.Result missing=YoutubeProbe.probe(0,new YoutubeProbe.Cancellation(),2000,address,
+       ctx.getSocketFactory(),WebTarget.YOUTUBE,(h,c,d)->new byte[]{127,0,0,1},()->{throw new IOException("No Root IPv4 interface");});
+   check(missing.technical&&missing.reason.equals("ROOT_NETWORK_UNAVAILABLE")&&f.accepted.get()==1,
+       "Root https escaped to an unbound interface");
+  }
   try(Fixture f=new Fixture(ctx,normal(html))){
    YoutubeProbe.Result r=YoutubeProbe.probe(f.server.getLocalPort(),new YoutubeProbe.Cancellation(),2000,
        "https://www.youtube.com/",ctx.getSocketFactory(),WebTarget.YOUTUBE,(h,c,d)->{throw new UnknownHostException("DoH unavailable");});
@@ -121,6 +142,26 @@ public final class YoutubeHarness {
   });
   JSONObject partial=new JSONObject(TcpStrategyScan.YOUTUBE.summary()).getJSONArray("results").getJSONObject(0);
   check(partial.getString("classification").equals("one_pass_dns")&&TcpStrategyScan.YOUTUBE.display().contains("pass один раз, DNS"),"One accepted page plus DNS errors became a strategy failure");
+  TcpStrategyScan.YOUTUBE.release();
+
+  check(TcpStrategyScan.YOUTUBE.reserve(true)&&TcpStrategyScan.YOUTUBE.isRootRunning()
+      &&!TcpStrategyScan.ordinaryBusy()&&!TcpStrategyScan.DISCORD.reserve(),"Root scan's exclusive reservation");
+  TcpStrategyScan.cancelActive();
+  check(!TcpStrategyScan.YOUTUBE.cancelledByUser(),"Regular service cancellation leaked into Root");
+  List<Integer> order=new ArrayList<>();
+  TcpStrategyScan.YOUTUBE.run(new int[]{4,5,479},1,new TcpStrategyScan.Transport(){
+   public JSONObject start(int[] batch)throws JSONException{
+    check(batch.length==1,"Multiple Root profiles were applied in one batch");
+    order.add(batch[0]);
+    return new JSONObject().put("youtube_ports",new JSONObject().put("T"+batch[0],10000));
+   }
+   public void stop(){}
+  },()->true,(port,c)->{
+   YoutubeProbe.Result r=new YoutubeProbe.Result();r.pass=true;r.reason="THRESHOLD_REACHED";return r;
+  });
+  JSONObject rootReport=new JSONObject(TcpStrategyScan.YOUTUBE.summary());
+  check(order.equals(Arrays.asList(4,5,479))&&rootReport.getString("work_mode").equals("root")
+      &&rootReport.getInt("checked")==3,"Sequential Root result reporting did not use the shared checker");
   TcpStrategyScan.YOUTUBE.release();
 
   check(TcpStrategyScan.YOUTUBE.reserve(),"reserve cancel");Thread scanThread=new Thread(()->TcpStrategyScan.YOUTUBE.run(TcpIds.range("1-30"),3,transport,()->true,(port,c)->{while(!c.stopped())try{Thread.sleep(10);}catch(InterruptedException e){Thread.currentThread().interrupt();}YoutubeProbe.Result r=new YoutubeProbe.Result();r.reason="CANCELLED";return r;}));scanThread.start();Thread.sleep(80);TcpStrategyScan.YOUTUBE.cancel();scanThread.join(1000);check(!scanThread.isAlive()&&new JSONObject(TcpStrategyScan.YOUTUBE.summary()).getString("ending").equals("cancelled"),"scan cancellation");TcpStrategyScan.YOUTUBE.release();

@@ -1,0 +1,49 @@
+<p><strong>Root mode is available on Android 8 and later.<br>
+Magisk and KernelSU provide root access.<br>
+Superuser privileges are required.</strong></p>
+<p><strong>Warning! Back up your device before installing Magisk or KernelSU. Save your photos, documents, and other important data.</strong></p>
+<p><strong>Unlocking the bootloader (allowing the device to run a modified version of Android) resets the device to factory settings.</strong></p>
+
+<section>
+<p><strong>1. Set up root access.</strong><br>
+If Magisk or KernelSU is already working on your device, go to step 2.</p>
+<p><strong>Magisk.</strong><br>
+Download the APK, get the boot image from the firmware for your device model and OS version, and patch it in Magisk.
+Install the patched image by following the instructions for your device.<br>
+<strong><a href="https://github.com/topjohnwu/Magisk/releases">Download Magisk</a> · <a href="https://topjohnwu.github.io/Magisk/install.html">Installation guide</a>.</strong></p>
+<p><strong>KernelSU.</strong><br>
+Download KernelSU Manager and check whether your kernel is supported.<br>
+If your device is supported, prepare the boot image in the manager and install it by following the official guide.<br>
+<strong><a href="https://github.com/tiann/KernelSU/releases">Download KernelSU Manager</a> · <a href="https://kernelsu.org/guide/installation.html">Installation guide</a>.</strong></p>
+</section>
+
+<section>
+<p><strong>2. Configure Root mode.</strong><br>
+If Regular mode is running, stop it.<br>
+On the main screen, open “Root mode”. For your first run, leave “Network interface” set to “Auto” and both “TCP destination ports” and “UDP destination ports” set to “all”.<br>
+To limit processing, enter a single port such as 443, or a range such as 1000-2000.</p>
+</section>
+
+<section>
+<p><strong>3. Activate Root mode and grant root access.</strong><br>
+<strong>Magisk.</strong><br>
+In Igareck AntiDPI, tap “Activate”.<br>
+If Magisk asks you to grant root access to the app, approve the request.<br>
+<strong>KernelSU.</strong><br>
+Open KernelSU Manager → Superuser → Igareck AntiDPI and grant root access first. Then return to Igareck AntiDPI and tap “Activate”.<br>
+<strong>Wait until you see “Root mode is active”.</strong></p>
+</section>
+
+<section>
+<p><strong>4. Start the strategies.</strong><br>
+Return to the main screen and select a TCP strategy.<br>
+To process UDP/QUIC, enable “UDP” and select a UDP strategy.<br>
+For direct Discord voice calls, also enable “Discord/STUN” and select a strategy. Tap “Start / Apply”.</p>
+</section>
+
+<section>
+<p><strong>5. Connect to your VPN.</strong><br>
+Open your VPN client, choose a server from your regular subscription, and connect. Root mode needs no special VPN client settings or local SOCKS5 profile.</p>
+<p>Igareck AntiDPI processes traffic in the background.<br>
+It works like the desktop version.</p>
+</section>

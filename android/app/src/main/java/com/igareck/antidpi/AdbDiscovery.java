@@ -27,7 +27,10 @@ final class AdbDiscovery {
   final NsdServiceInfo info;final AdbDiscoveryState.Ticket ticket;NsdManager.ResolveListener listener;Runnable timeout;
   Job(NsdServiceInfo info,AdbDiscoveryState.Ticket ticket){this.info=info;this.ticket=ticket;}
  }
- AdbDiscovery(Context context){manager=(NsdManager)context.getSystemService(Context.NSD_SERVICE);executor=context.getMainExecutor();}
+ AdbDiscovery(Context context){
+  manager=(NsdManager)context.getSystemService(Context.NSD_SERVICE);
+  executor=Build.VERSION.SDK_INT>=28?context.getMainExecutor():command->main.post(command);
+ }
  boolean running(){return running;}
  String snapshot(){return diagnostic;}
  static boolean local(InetAddress address){try{

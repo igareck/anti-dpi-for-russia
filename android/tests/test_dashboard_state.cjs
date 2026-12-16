@@ -10,11 +10,13 @@ const nodes = new Map();
 const actions = [];
 const localized = [];
 const usage = [];
+const udpLabels = [];
+let launchTop = 850;
 
 function element(tag, attributes) {
     const classes = new Set((attributes.class ?? '').split(' '));
     return {
-        tag, ...attributes, dataset: {}, children: [],
+        tag, ...attributes, dataset: {}, style: {}, children: [],
         classList: {add: name => classes.add(name), remove: name => classes.delete(name),
             contains: name => classes.has(name)},
         disabled: Object.hasOwn(attributes, 'disabled'),
@@ -43,8 +45,9 @@ for (const [, tag, attrs] of markup.matchAll(/<(\w+)([^>]*)>/g)) {
         localized.push(node);
     }
     if (node.class === 'usage') usage.push(node);
+    if (Object.hasOwn(attributes, 'data-udp-label')) udpLabels.push(node);
 }
-nodes.get('module').children.push(element('img', {src: 'module-off.png'}));
+nodes.get('launch').getBoundingClientRect = () => ({top: launchTop, height: 174});
 const window = element('window', {});
 const timers = new Map();
 let timerId = 0;
@@ -61,10 +64,11 @@ function runTimer(delay) {
 }
 const origin = 'https://appassets.androidplatform.net';
 const document = {
-    documentElement: {lang: 'ru', dataset: {}},
+    documentElement: {lang: 'ru', dataset: {}, clientHeight: 768, clientWidth: 392},
     getElementById: id => nodes.get(id),
     querySelectorAll(selector) {
-        return {'[data-en]': localized, '.usage[lang]': usage, '[data-action]': actions}[selector];
+        return {'[data-en]': localized, '[data-udp-label]': udpLabels, '.usage[lang]': usage,
+            '[data-action]': actions}[selector];
     },
 };
 vm.runInNewContext(readFileSync(path.join(assets, 'dashboard.js'), 'utf8'),
@@ -79,10 +83,11 @@ connect({origin: '', data: 'dashboard', ports: [channel]});
 assert.deepEqual(emitted.pop(), {action: 'ready'});
 
 const state = {
-    english: false, port: '1080', query: '', group: '0', profile: 'T33',
+    english: false, query: '', group: '0', profile: 'T33',
     profileAvailable: true, favorite: false, description: 'Описание TCP33',
     udp: false, quic: 'Q1', discord: 'D8', discordEnabled: false,
     status: 'stopped', statusText: 'Остановлен', hint: '',
+    modeText: 'Обычный режим', rootMode: false, rootActive: false, rootStatus: 'Остановлен',
     module: false, moduleStatus: 'Модуль не активирован', canStart: true, canStop: false,
     groups: [{value: '0', label: 'Golden · 45'}],
     profiles: [{value: 'T33', label: 'TCP33'}],
@@ -106,10 +111,46 @@ for (const name of ['github', 'vpn-configs', 'telegram']) {
 assert.deepEqual(emitted.splice(0), [{action: 'github'}, {action: 'vpn-configs'}, {action: 'telegram'}]);
 assert.equal(nodes.get('stop').disabled, true);
 assert.equal(nodes.get('language-text').src, 'language-en.png');
-assert.equal(nodes.get('module').children[0].src, 'module-off.png');
+assert.equal(nodes.get('work-mode').textContent, 'Обычный режим');
+assert.equal(nodes.get('module').dataset.active, 'false');
+assert.equal(nodes.get('root-mode').dataset.active, 'false');
+assert.doesNotMatch(markup, /module-(on|off)\.png/);
 assert.equal(nodes.get('group-value').textContent, 'Golden · 45');
 assert.equal(nodes.get('profiles-value').textContent, 'TCP33');
 assert.equal(nodes.get('dropdown').hidden, true);
+assert.equal(nodes.has('port'), false);
+assert.match(markup, /Активируйте один из двух режимов/);
+assert.match(markup, />Обычный режим<\/span>\s*<span[^>]*>Сетевой модуль<\/span>/);
+assert.match(markup, /class="mode-versions"[\s\S]*?>USB 8\+ · Wi-Fi 11\+<\/div>\s*<div[^>]*>Android 8\+<\/div>/);
+assert.match(markup, />Настройки<\/span>\s*<span[^>]*>Логи и лицензии<\/span>/);
+const css = readFileSync(path.join(assets, 'dashboard.css'), 'utf8');
+const activeModeStyle = css.match(/\.mode-button\[data-active=true\]\s*\{([^}]*)\}/)[1];
+assert.match(activeModeStyle, /color: var\(--running\);/);
+assert.match(activeModeStyle, /background-color: var\(--mode-active-fill\);/);
+assert.match(activeModeStyle, /border-color: var\(--mode-active-border\);/);
+assert.match(css, /\.profiles\s*\{[^}]*margin-top: [^;]+;/s);
+assert.match(css, /#scroll-hint\s*\{[^}]*right: 22px;[^}]*color: var\(--running\)/s);
+assert.doesNotMatch(css, /#scroll-hint\s*\{[^}]*\bdisplay\s*:\s*none\b/);
+assert.match(css, /\.option input \{[^}]*margin-right: 6px;/s);
+
+const arrow = nodes.get('scroll-hint');
+function checkFade(top, opacity) {
+    launchTop = top;
+    window.listeners.get('scroll')();
+    assert.equal(Number(arrow.style.opacity), opacity);
+    assert.equal(arrow.hidden, opacity === 0);
+}
+checkFade(850, 1);
+checkFade(768, 1);
+checkFade(724.5, .5);
+checkFade(681, 0);
+checkFade(620, 0);
+checkFade(850, 1);
+document.documentElement.clientWidth = 720;
+checkFade(1100, 1);
+checkFade(724.5, .5);
+checkFade(681, 0);
+document.documentElement.clientWidth = 392;
 
 const down = nodes.get('dashboard').listeners.get('pointerdown');
 const press = (control, pointerId = 1) => down({isPrimary: true, pointerType: 'touch',
@@ -135,7 +176,7 @@ assert.equal(moduleButton.classList.contains('press-active'), false);
 render({status: 'running', statusText: 'Работает • TCP33 • 127.0.0.1:1080', module: true, canStop: true});
 visibleControls();
 assert.equal(nodes.get('stop').disabled, false);
-assert.equal(nodes.get('module').children[0].src, 'module-on.png');
+assert.equal(nodes.get('module').dataset.active, 'true');
 assert.equal(nodes.get('apply-hint').hidden, true);
 
 render({status: 'running', udp: true, hint: 'Выбор изменён. Нажмите «Применить».', module: true, canStop: true});
@@ -152,6 +193,36 @@ assert.equal(nodes.get('discord').disabled, false);
 for (const id of ['launch', 'stop']) nodes.get(id).listeners.get('click')();
 assert.deepEqual(emitted.splice(0), [{action: 'start'}, {action: 'stop'}]);
 
+const root = {rootMode: true, modeText: 'Root режим', rootActive: true,
+    rootStatus: 'Стратегии работают', status: 'running', statusText: 'Работает • TCP479 • Q1 • D8',
+    udp: true, discordEnabled: true, canStart: true, canStop: true};
+render(root);
+visibleControls();
+assert.equal(nodes.get('work-mode').textContent, 'Root режим');
+assert.equal(nodes.get('status').textContent, 'Работает • TCP479 • Q1 • D8');
+assert.equal(nodes.get('root-mode').dataset.active, 'true');
+assert.equal(nodes.get('module').dataset.active, 'false');
+for (const id of ['udp', 'quic', 'discord', 'discordEnabled']) {
+    assert.equal(nodes.get(id).disabled, false, id);
+}
+assert.ok(udpLabels.every(label => label.textContent === 'UDP'));
+render({...root, udp: false, discordEnabled: false});
+assert.equal(nodes.get('udp').disabled, false);
+assert.equal(nodes.get('discordEnabled').disabled, true);
+assert.equal(nodes.get('quic').disabled, true);
+for (const id of ['launch', 'stop']) nodes.get(id).listeners.get('click')();
+assert.deepEqual(emitted.splice(0), [{action: 'start'}, {action: 'stop'}]);
+render({...root, status: 'starting', statusText: 'Применяется стратегия', canStart: false});
+assert.equal(nodes.get('launch').disabled, true);
+assert.equal(nodes.get('stop').disabled, false);
+render({...root, rootStatus: 'Root режим активен', status: 'stopped', statusText: 'Остановлен', canStop: false});
+assert.equal(nodes.get('work-mode').textContent, 'Root режим');
+assert.equal(nodes.get('status').textContent, 'Остановлен');
+assert.equal(nodes.get('dashboard').dataset.status, 'stopped');
+assert.equal(nodes.get('root-mode').dataset.active, 'true');
+assert.equal(nodes.get('launch').disabled, false);
+assert.equal(nodes.get('stop').disabled, true);
+
 const language = nodes.get('language');
 language.listeners.get('click')();
 language.listeners.get('click')();
@@ -162,7 +233,7 @@ assert.equal(emitted.length, 0);
 runTimer(150);
 assert.deepEqual(emitted.splice(0), [{action: 'language'}]);
 
-render({english: true, module: true});
+render({english: true, modeText: 'Regular mode', module: true});
 visibleControls();
 assert.equal(document.documentElement.lang, 'en');
 assert.equal(nodes.get('launch-text').src, 'start-en.png');
@@ -170,7 +241,10 @@ assert.equal(nodes.get('language-text').src, 'language-ru.png');
 assert.equal(language['aria-label'], 'Поменять язык на Русский');
 assert.equal(language.classList.contains('flashing'), false);
 assert.equal(timers.size, 0);
-assert.equal(nodes.get('module').children[0].src, 'module-on.png');
+assert.equal(nodes.get('work-mode').textContent, 'Regular mode');
+assert.equal(nodes.get('module').dataset.active, 'true');
+assert.ok(udpLabels.every(label => label.textContent === 'UDP over SOCKS'));
+assert.equal(nodes.get('udp').disabled, false);
 assert.equal(nodes.get('quic').disabled, true);
 assert.equal(nodes.get('discordEnabled').disabled, true);
 assert.equal(nodes.get('discord').disabled, true);
@@ -186,5 +260,5 @@ visibleControls();
 assert.equal(document.documentElement.lang, 'ru');
 assert.equal(nodes.get('launch-text').src, 'start-ru.png');
 assert.equal(nodes.get('language-text').src, 'language-en.png');
-assert.equal(nodes.get('module').children[0].src, 'module-off.png');
-console.log(JSON.stringify({passed: true, states: 6, engine: 'node DOM fixture'}));
+assert.equal(nodes.get('module').dataset.active, 'false');
+console.log(JSON.stringify({passed: true, states: 10, scrollPositions: 7, engine: 'node DOM fixture'}));

@@ -6,6 +6,7 @@ import android.content.*;
 import android.net.*;
 import android.os.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONObject;
 
 /** Restore only the privileged helper. Never starts proxy strategies or requests permissions. */
@@ -16,6 +17,7 @@ final class ServiceRestoration {
  private static volatile long usbQuietUntil;
  private static final Object LOCK=new Object();
  private static final ExecutorService WORK=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"service-restoration");t.setDaemon(true);return t;});
+ private static final AtomicBoolean USB_RETURN_QUEUED=new AtomicBoolean();
  private static volatile Attempt current;
  private static volatile String state="Ожидание",reason="",lastOrigin="";
  private static volatile long attempts,lastAt;
@@ -27,7 +29,7 @@ final class ServiceRestoration {
   void cancel(){cancelled=true;}
   boolean wanted(Context c){return !cancelled&&SystemClock.elapsedRealtime()<deadline&&eligible(c);}
  }
- static boolean eligible(Context c){return AutoActivation.restoreWanted(c)&&AutoActivation.established(c);}
+ static boolean eligible(Context c){return Build.VERSION.SDK_INT>=30&&!ModeSelection.rootSelected(c)&&AutoActivation.restoreWanted(c)&&AutoActivation.established(c);}
  static boolean launchReady(Context c){
   return EmbeddedAdb.paired()&&EmbeddedAdb.networkReady(c);
  }
@@ -42,7 +44,7 @@ final class ServiceRestoration {
   synchronized(LOCK){if(callback==null)try{
    ConnectivityManager cm=c.getSystemService(ConnectivityManager.class);
    ConnectivityManager.NetworkCallback own=new ConnectivityManager.NetworkCallback(){
-    @Override public void onAvailable(Network n){scheduleRetry(c,0);}
+    @Override public void onAvailable(Network n){scheduleRetry(c,0);retryUsbReturn(c);}
    };
    cm.registerNetworkCallback(wifiRequest(),own);callback=own;
   }catch(Exception e){AppLog.line("SERVICE_RESTORE","Network observer unavailable: "+e.getClass().getSimpleName());}}
@@ -54,10 +56,11 @@ final class ServiceRestoration {
  static void pause(Context c){AutoActivation.setRestorePaused(c,true);cancelCurrent();cancelJobs(c);state="Приостановлено пользователем";reason="Возобновится после ручного запуска модуля или стратегии.";AppLog.line("SERVICE_RESTORE","Paused explicitly by user");}
  static void optionsChanged(Context c){cancelCurrent();cancelJobs(c);reconcile(c);}
  static void cancelCurrent(){Attempt a=current;if(a!=null)a.cancel();}
- static void visible(Context c){reconcile(c);requestForeground(c,"app_open");}
+ static void visible(Context c){reconcile(c);requestForeground(c,"app_open");retryUsbReturn(c);}
  static void boot(Context c,String origin){
   AppLog.line("SERVICE_RESTORE","Received "+origin+"; restore strategies=false");
   reconcile(c);
+  retryUsbReturn(c);
   if("package_replaced".equals(origin)){
    try{JobScheduler js=c.getSystemService(JobScheduler.class);if(js!=null)js.cancel(RETRY_JOB);}catch(Exception ignored){}
    scheduleRetry(c,45000);return; // The old APK worker observes replacement within 30 seconds.
@@ -88,6 +91,22 @@ final class ServiceRestoration {
     state="Сетевой модуль недоступен";
     reason="Подключитесь к Wi-Fi или запустите модуль через USB.";
    }
+  });
+ }
+ private static boolean canReturnUsb(Context c){
+  return Build.VERSION.SDK_INT>=30&&AutoActivation.restorePaused(c)&&!ModeSelection.rootSelected(c)
+      &&!ProxyService.isReleasingModule()&&!PacketBridge.hasActiveWorker();
+ }
+ static void retryUsbReturn(Context owner){
+  Context c=owner.getApplicationContext();
+  if(!canReturnUsb(c)||!UsbModeChange.returnPending(c)||!launchReady(c)
+     ||!USB_RETURN_QUEUED.compareAndSet(false,true))return;
+  WORK.execute(()->{
+   try{
+    if(launchReady(c)&&!EmbeddedAdb.busy())PacketBridge.retryUsbReturn(()->canReturnUsb(c));
+   }catch(CancellationException ignored){}
+   catch(Exception unavailable){AppLog.line("USB_MODE","USB return still pending: "+unavailable.getClass().getSimpleName());}
+   finally{USB_RETURN_QUEUED.set(false);}
   });
  }
  static Attempt begin(Context owner,String origin,Done done){

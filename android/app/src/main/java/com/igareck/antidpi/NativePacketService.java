@@ -22,6 +22,7 @@ import org.json.*;
 
 /** Shell UID 2000 owns the TAP and exactly one native child. Never a VpnService. */
 public final class NativePacketService extends ITransportService.Stub {
+ static final String AVD_COMPAT_LOG="[IGARECK_AVD_COMPAT]";
  private final Context context;
  private final ApplicationInfo application;
  private final String workerCapability;
@@ -73,10 +74,15 @@ public final class NativePacketService extends ITransportService.Stub {
  private void enforce(){int uid=Binder.getCallingUid();if(uid!=application.uid&&uid!=2000)throw new SecurityException("Caller does not own this app: caller_uid="+uid+"; app_uid="+application.uid+"; app="+AppIdentity.PACKAGE_NAME);}
  @Override public int getUid(){enforce();return Process.myUid();}
  private void log(String value){synchronized(logsLock){
-  boolean evidence=value.startsWith("[IGARECK_UDP_")||value.startsWith("[IGARECK_DISCORD_")||value.startsWith("[IGARECK_NFQWS2_METRICS]");
+  boolean evidence=value.startsWith("[IGARECK_UDP_")||value.startsWith("[IGARECK_DISCORD_")||value.startsWith("[IGARECK_NFQWS2_METRICS]")
+      ||value.startsWith(AVD_COMPAT_LOG);
   ArrayDeque<String> target=evidence?evidenceLogs:logs;target.addLast(value.length()>4096?value.substring(0,4096):value);
   while(target.size()>(evidence?512:256))target.removeFirst();
  }}
+ private void logAvdCompatibility(Catalogue.Recipe recipe,String operation){
+  log(AVD_COMPAT_LOG+" profile="+recipe.id()+"; operation="+operation+"; instance="+instance
+      +"; avd_compat="+PacketCommand.usesAvdCompatibleTcp(recipe));
+ }
  private void check()throws IOException{if(cancelled||ownerGone)throw new IOException("Запуск отменён");}
  @Override public String startProxy(String id,int chosenPort,boolean verbose,IBinder owner,String requestId){
   return startProxyUdp(id,chosenPort,verbose,owner,requestId,false,"Q1");
@@ -176,6 +182,8 @@ public final class NativePacketService extends ITransportService.Stub {
      while(!ready.await(100,TimeUnit.MILLISECONDS)){check();if(!owned.isAlive())throw new IOException("nfqws2 завершился при инициализации");if(SystemClock.elapsedRealtime()>until)throw new IOException("nfqws2 не подтвердил SOCKS-вход");}
      check();if(!owned.isAlive())throw new IOException("nfqws2 завершился после старта");state="RUNNING";
      log("[IGARECK_TRANSPORT_READY] profile="+profile+" instance="+instance+" uid="+Process.myUid()+" port="+port);
+     if(probes==null)logAvdCompatibility(recipe,"run");
+     else for(int n:probes)logAvdCompatibility(catalogue.get("T"+n),"site_scan");
     }
    }catch(Throwable e){error=e.getClass().getSimpleName()+": "+e.getMessage();log("[IGARECK_PACKET_ERROR] "+error);stopOwned();if(!cancelled)state="ERROR";}
    finally{Binder.restoreCallingIdentity(identity);}

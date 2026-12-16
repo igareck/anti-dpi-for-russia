@@ -75,7 +75,27 @@ public final class RestorationHarness {
  check(ServiceRestoration.usbSettling()&&PacketBridge.launches==beforeUsb,"A later USB event failed to reset the quiet window");
  SystemClock.offset+=7000;
  check(usbStable.await(2,TimeUnit.SECONDS)&&PacketBridge.launches==beforeUsb+1&&PacketBridge.alive,"Stable USB did not restore through saved Wi-Fi pairing");
+ check(ModeSelection.claimRoot(c,()->false),"Root claim fixture was rejected");
+ try {
+  ServiceRestoration.optionsChanged(c);
+  check(!ServiceRestoration.eligible(c)&&ServiceRestoration.begin(c,"fixture_root",r->{})==null,
+    "Ordinary recovery was admitted while Root was selected");
+ } finally {ModeSelection.releaseRoot();}
+ check(ModeSelection.chooseOrdinary(c)&&ServiceRestoration.eligible(c),"Ordinary recovery did not resume after switching away from Root");
  ServiceRestoration.pause(c);int starts=Context.starts.size();new RestorationReceiver().onReceive(c,new Intent(c,RestorationReceiver.class).setAction("unrelated"));check(Context.starts.size()==starts,"Unrelated broadcast triggered activation");
+ PacketBridge.alive=false;
+ int beforeReturn=PacketBridge.launches;
+ UsbModeChange.pending=true;
+ EmbeddedAdb.paired=false;
+ ServiceRestoration.retryUsbReturn(c);
+ check(UsbModeChange.pending&&PacketBridge.usbReturns==0,"Deferred USB return disregarded saved ADB authorization");
+ EmbeddedAdb.paired=true;
+ EmbeddedAdb.wireless=1;
+ c.cm.wifi=true;
+ ServiceRestoration.retryUsbReturn(c);
+ await(()->!UsbModeChange.pending);
+ check(PacketBridge.usbReturns==1&&PacketBridge.launches==beforeReturn&&!PacketBridge.alive,
+    "The deferred USB return resumed the paused network module");
  JSONObject snap=new JSONObject(ServiceRestoration.snapshot(c));check(!snap.optBoolean("restores_strategies")&&snap.optBoolean("paused"),"Recovery diagnostics imply strategy auto-start or lose pause");check(AppLog.lines.stream().noneMatch(s->s.contains("capability")),"Recovery logged a private capability");
  System.out.println(new JSONObject().put("passed",true).put("checks",checks).put("production_recovery_coordinator",true).put("production_job_foreground_receivers",true).put("android_scheduler_radio_permissions","explicit fixtures").put("physical_samsung_tested",false));
  }

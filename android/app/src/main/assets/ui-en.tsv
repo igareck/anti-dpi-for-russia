@@ -75,7 +75,8 @@ exact	Сохраните ZIP с журналами на устройстве д�
 exact	Экспорт логов	Export logs
 exact	Подробный журнал	Verbose logging
 exact	Изменение подробности вступит в силу при следующем «Запустить / применить».	The logging change takes effect the next time you tap Start / Apply.
-exact	Проверить трафик	Test traffic
+exact	Проверка трафика Обычного режима (Сетевой Модуль)	Test regular mode traffic (Network module)
+exact	Данная проверка предназначена только для Обычного Режима. В режиме Root работать не будет	This test is available only in regular mode. It does not run in Root mode.
 exact	Лицензии	Licenses
 exact	Полные тексты лицензий	Full license texts
 exact	Не удалось открыть текст лицензии.	Could not open the license text.
@@ -103,7 +104,7 @@ exact	Проверка передачи данных	Traffic test
 exact	Отмена	Cancel
 exact	Начать	Start
 exact	Проверьте порт VPN-клиента.	Check the VPN client's port.
-exact	Сначала запустите AntiDPI.	Start AntiDPI first.
+exact	Сначала запустите стратегию в Обычном режиме.	Start a strategy in regular mode first.
 exact	Укажите отдельный порт VPN-клиента.	Enter a separate port for the VPN client.
 exact	Укажите только короткое имя узла.	Enter a short server label.
 exact	Отменить проверку	Cancel test
@@ -180,7 +181,7 @@ exact	Сетевой модуль активен	Network module active
 exact	Сопряжение сохранено	Pairing saved
 exact	Требуется повторная активация	Reactivation required
 exact	Сетевой модуль доступен через собственный канал. Wi-Fi-отладка для управления и повторного запуска стратегий не требуется.	The network module is available over its own channel. You can manage and restart strategies with Wireless debugging off.
-exact	Включи беспроводную отладку и нажми «Активировать сетевой модуль». Повторный код не нужен.	Turn on Wireless debugging and tap Activate network module. You can use your saved pairing.
+exact	Включи беспроводную отладку и нажми «Активировать сетевой модуль вручную». Повторный код не нужен.	Turn on Wireless debugging and tap Activate the network module manually. You can use your saved pairing.
 exact	Сетевой модуль недоступен. Включи беспроводную отладку и повтори активацию.	The network module is unavailable. Turn on Wireless debugging and try activating again.
 exact	Управляйте стратегиями с главного экрана.	Manage strategies from the main screen.
 exact	Ожидается код сопряжения	Waiting for pairing code
@@ -211,7 +212,7 @@ exact	Проверяется защищённый канал управлени�
 exact	Ожидается USB-команда	Waiting for the USB command
 exact	Подключи устройство к компьютеру, разреши USB-отладку и выполни скопированную команду ADB. Ожидание до трёх минут.	Connect the device to a computer, allow USB debugging and run the copied ADB command. The app waits for up to three minutes.
 exact	Время USB-запуска истекло. Нажми «Запуск через USB» и повтори команду.	USB activation timed out. Tap Start over USB and run the command again.
-exact	Сетевой модуль остановлен пользователем. Для нового запуска нажми «Активировать сетевой модуль».	You stopped the network module. To start it again, tap Activate network module.
+exact	Сетевой модуль остановлен пользователем. Для нового запуска нажми «Активировать сетевой модуль вручную».	You stopped the network module. To start it again, tap Activate the network module manually.
 exact	Отменены только поиск и активация. Активный сетевой модуль сохранён; для остановки движка нажми Стоп.	Discovery and activation were canceled. The network module remains active. Tap Stop to stop the engine.
 exact	включена	on
 exact	выключена	off
@@ -221,7 +222,7 @@ exact	Повторите автопоиск или введите текущий
 exact	Проверьте переключатель отладки Android и текущий порт подключения. Вводите новый код, если Android удалил сопряжение.	Check Wireless debugging and the current connection port. Enter a new code if Android removed the pairing.
 exact	Движок и «Стоп» работают через локальный канал. Отладка потребуется для нового запуска модуля.	The engine and Stop use the local control channel. Debugging is required to start a stopped module.
 exact	Движок и «Стоп» работают через локальный канал.	The engine and Stop use the local control channel.
-exact	Для запуска нажмите «Активировать сетевой модуль». После перезапуска отладки порт может измениться.	Tap Activate network module to start. The port can change after debugging restarts.
+exact	Для запуска нажмите «Активировать сетевой модуль вручную». После перезапуска отладки порт может измениться.	Tap Activate the network module manually to start. The port can change after debugging restarts.
 exact	Автовосстановление выключено.	Automatic restore is off.
 exact	Автовосстановление приостановлено кнопкой «Остановить сетевой модуль». Ручной запуск возобновит его.	Automatic restore is paused. Start the module manually to resume it.
 exact	Автовосстановление будет доступно после первой успешной активации.	Automatic restore becomes available after the first successful activation.

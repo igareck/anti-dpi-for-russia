@@ -2,19 +2,21 @@
 
 const byId = id => document.getElementById(id);
 const dashboard = byId('dashboard');
-const port = byId('port');
 const search = byId('search');
 const launch = byId('launch');
+const scrollHint = byId('scroll-hint');
 const stop = byId('stop');
 const language = byId('language');
 const moduleButton = byId('module');
-const moduleIcon = moduleButton.querySelector('img');
+const rootButton = byId('root-mode');
+const workMode = byId('work-mode');
 const statusText = byId('status');
 const applyHint = byId('apply-hint');
 const description = byId('description');
 const favorite = byId('favorite');
 const dropdown = byId('dropdown');
 const listbox = byId('dropdown-options');
+const udpLabels = document.querySelectorAll('[data-udp-label]');
 const pickers = new Map(['group', 'profiles', 'quic', 'discord'].map(id => [id, {
     trigger: byId(id), display: byId(id + '-value'), items: [], value: '', label: '', signature: '',
 }]));
@@ -24,6 +26,7 @@ let ready = false;
 let languageFlashExpiry;
 let openPicker;
 let focusedOption = -1;
+let scheduleHeadingLayout = () => {};
 
 function send(action, details = {}) {
     if (channel && ready) channel.postMessage(JSON.stringify({action, ...details}));
@@ -88,7 +91,10 @@ function placeDropdown() {
         closeDropdown();
         return;
     }
-    listbox.style.fontSize = getComputedStyle(trigger).fontSize;
+    const fontSize = parseFloat(getComputedStyle(trigger).fontSize);
+    listbox.style.fontSize = fontSize + 'px';
+    listbox.style.borderRadius = Math.min(26, Math.max(12, 1.8 * fontSize)) + 'px';
+    listbox.style.setProperty('--row-height', Math.max(44, 3.56 * fontSize) + 'px');
     listbox.style.left = x + 'px';
     listbox.style.width = width + 'px';
     const desired = Math.min(openPicker.items.length, 10) * listbox.firstElementChild.getBoundingClientRect().height + 2;
@@ -202,11 +208,22 @@ listbox.addEventListener('click', event => {
     const row = event.target.closest('.dropdown-option');
     if (row) chooseOption(Number(row.dataset.index));
 });
-window.addEventListener('resize', placeDropdown);
-window.addEventListener('scroll', placeDropdown, {passive: true});
+function placeOverlays() {
+    placeDropdown();
+    const viewport = window.visualViewport;
+    const bottom = viewport ? viewport.offsetTop + viewport.height : document.documentElement.clientHeight;
+    const button = launch.getBoundingClientRect();
+    const fadeDistance = button.height / 2;
+    const opacity = fadeDistance > 0 ? Math.max(0, Math.min(1, 1 - (bottom - button.top) / fadeDistance)) : 0;
+    scrollHint.hidden = opacity === 0;
+    scrollHint.style.opacity = String(opacity);
+}
+
+window.addEventListener('resize', placeOverlays);
+window.addEventListener('scroll', placeOverlays, {passive: true});
 if (window.visualViewport) {
-    window.visualViewport.addEventListener('resize', placeDropdown);
-    window.visualViewport.addEventListener('scroll', placeDropdown);
+    window.visualViewport.addEventListener('resize', placeOverlays);
+    window.visualViewport.addEventListener('scroll', placeOverlays);
 }
 
 function translate(english) {
@@ -236,6 +253,7 @@ function translate(english) {
     setImage(byId('language-text'), english ? 'language-ru.png' : 'language-en.png');
     window.clearTimeout(languageFlashExpiry);
     language.classList.remove('flashing');
+    scheduleHeadingLayout();
 }
 
 function receive(event) {
@@ -253,24 +271,29 @@ function receive(event) {
     if (document.documentElement.dataset.theme !== theme) document.documentElement.dataset.theme = theme;
     translate(state.english);
     if (!ready) {
-        port.value = state.port;
         search.value = state.query;
         ready = true;
     }
     dashboard.dataset.status = state.status;
+    setText(workMode, state.modeText);
     setText(statusText, state.statusText);
     setText(applyHint, state.hint);
     applyHint.hidden = !state.hint;
     applyHint.title = state.hint;
     setText(description, state.description);
-    setImage(moduleIcon, state.module ? 'module-on.png' : 'module-off.png');
+    moduleButton.dataset.active = String(state.module);
+    rootButton.dataset.active = String(state.rootActive);
     moduleButton.setAttribute('aria-description', state.moduleStatus);
+    rootButton.setAttribute('aria-description', state.rootStatus);
 
     options('group', state.groups, state.group);
     options('profiles', state.profiles, state.profile, !state.profileAvailable);
     options('quic', state.quics, state.quic, !state.udp);
     options('discord', state.discords, state.discord, !state.udp || !state.discordEnabled);
-    byId('udp').checked = state.udp;
+    for (const label of udpLabels) setText(label, state.rootMode ? 'UDP' : (
+        document.documentElement.lang === 'en' ? 'UDP over SOCKS' : 'UDP через SOCKS'));
+    const udp = byId('udp');
+    udp.checked = state.udp;
     const voice = byId('discordEnabled');
     voice.checked = state.discordEnabled;
     voice.disabled = !state.udp;
@@ -280,7 +303,7 @@ function receive(event) {
     favorite.disabled = !state.profileAvailable;
     launch.disabled = !state.canStart;
     stop.disabled = !state.canStop;
-    placeDropdown();
+    placeOverlays();
 }
 
 window.addEventListener('message', event => {
@@ -303,7 +326,7 @@ function clearPress(event) {
 
 dashboard.addEventListener('pointerdown', event => {
     if (!event.isPrimary || event.pointerType === 'mouse' || event.button !== 0) return;
-    const target = event.target.closest('.pages button, .module, .select-trigger, .option label');
+    const target = event.target.closest('.pages button, .mode-button, .select-trigger, .option label');
     if (!target) return;
     const control = target.tagName === 'LABEL' ? target.querySelector('input') : target;
     if (control.disabled) return;
@@ -331,12 +354,11 @@ for (const id of ['udp', 'discordEnabled']) {
         send('edit', {field: id, value: control.checked});
     });
 }
-for (const control of [port, search]) {
-    control.addEventListener('input', () => send('edit', {field: control.id, value: control.value}));
-}
+search.addEventListener('input', () => send('edit', {field: 'search', value: search.value}));
 
-if ('ResizeObserver' in window) {
+if (window.requestAnimationFrame) {
     const title = document.querySelector('.masthead h1');
+    const subtitle = document.querySelector('.masthead-subtitle');
     const repositories = [
         [document.querySelector('[data-action="github"]'), document.querySelector('.masthead .version')],
         [document.querySelector('[data-action="vpn-configs"]'), document.querySelector('.masthead .telegram')],
@@ -347,7 +369,57 @@ if ('ResizeObserver' in window) {
     const controlsAndCaptions = controls.querySelectorAll('button, .launch-note img, .stop-note img');
     const launchNote = controls.querySelector('.launch-note');
     const discordField = byId('discord');
-    actions.classList.add('positioned');
+    const adaptiveLayout = 'ResizeObserver' in window;
+
+    function measureLine(node, fontSize) {
+        const style = getComputedStyle(node);
+        metrics.font = `${style.fontWeight} ${fontSize || style.fontSize} ${style.fontFamily}`;
+        return metrics.measureText(node.textContent);
+    }
+
+    function inkBounds(node, fontSize) {
+        const measurement = measureLine(node, fontSize);
+        const left = measurement.actualBoundingBoxLeft || 0;
+        const right = Number.isFinite(measurement.actualBoundingBoxRight)
+            ? measurement.actualBoundingBoxRight : measurement.width;
+        return {width: left + right, center: (right - left - node.offsetWidth) / 2};
+    }
+
+    function fitsOnOneLine(node) {
+        return node.offsetHeight < 1.5 * parseFloat(getComputedStyle(node).lineHeight);
+    }
+
+    function alignInk(node, ink, width, center) {
+        const scale = width / ink.width;
+        node.style.transform = `translateX(${center - ink.center * scale}px) scaleX(${scale})`;
+    }
+
+    function alignSubtitle() {
+        if (!metrics) return;
+        if (!fitsOnOneLine(title)) {
+            subtitle.style.fontSize = '';
+            subtitle.style.transform = '';
+            return;
+        }
+
+        const brand = inkBounds(title);
+        const english = document.documentElement.lang === 'en';
+        if (english) {
+            const titleSize = getComputedStyle(title).fontSize;
+            const widthAtTitleSize = inkBounds(subtitle, titleSize).width;
+            subtitle.style.fontSize = (parseFloat(titleSize) * brand.width / widthAtTitleSize).toFixed(2) + 'px';
+        } else {
+            subtitle.style.fontSize = '';
+        }
+
+        if (!fitsOnOneLine(subtitle)) {
+            subtitle.style.transform = '';
+        } else if (english) {
+            subtitle.style.transform = `translateX(${brand.center - inkBounds(subtitle).center}px)`;
+        } else {
+            alignInk(subtitle, inkBounds(subtitle), brand.width, brand.center);
+        }
+    }
 
     function alignRepositoryLinks() {
         if (!metrics) return;
@@ -355,9 +427,7 @@ if ('ResizeObserver' in window) {
         const fontSize = parseFloat(titleStyle.fontSize);
         const width = title.getBoundingClientRect().width;
         for (const [link, pairedText] of repositories) {
-            const style = getComputedStyle(link);
-            metrics.font = `${style.fontWeight} ${titleStyle.fontSize} ${style.fontFamily}`;
-            const unscaledWidth = metrics.measureText(link.textContent).width;
+            const unscaledWidth = measureLine(link, titleStyle.fontSize).width;
             link.style.fontSize = (fontSize * width / unscaledWidth).toFixed(2) + 'px';
             pairedText.style.fontSize = link.style.fontSize;
         }
@@ -383,23 +453,34 @@ if ('ResizeObserver' in window) {
         const fieldHeight = Math.max(freeHeight, firstClearCenter * 6 / 5, label.height * 3);
         actions.style.setProperty('--controls-inset', inset + 'px');
         actions.style.setProperty('--field-height', fieldHeight + 'px');
+        placeOverlays();
     }
 
     let layoutFrame;
+    function placeLayout() {
+        alignSubtitle();
+        if (adaptiveLayout) {
+            alignRepositoryLinks();
+            placeActions();
+        }
+    }
+
     function schedulePlacement() {
         if (layoutFrame !== undefined) return;
         layoutFrame = window.requestAnimationFrame(() => {
             layoutFrame = undefined;
-            alignRepositoryLinks();
-            placeActions();
+            placeLayout();
         });
     }
 
-    const resize = new ResizeObserver(schedulePlacement);
-    for (const element of document.querySelectorAll('.masthead, .status, .pages, .settings, .strategy-controls, .language')) {
-        resize.observe(element);
+    if (adaptiveLayout) {
+        actions.classList.add('positioned');
+        const resize = new ResizeObserver(schedulePlacement);
+        for (const element of document.querySelectorAll('.masthead, .status, .pages, .settings, .strategy-controls, .language')) {
+            resize.observe(element);
+        }
     }
+    scheduleHeadingLayout = schedulePlacement;
     window.addEventListener('resize', schedulePlacement);
-    alignRepositoryLinks();
-    placeActions();
+    placeLayout();
 }

@@ -63,6 +63,7 @@ public final class WorkerBridgeHarness {
    check(Shizuku.binds==launched,"Passive refresh activated ADB");
    for(int i=0;i<100;i++)try{PacketBridge.refresh(true,()->true);}catch(Exception expected){}
    check(Shizuku.binds==launched+1,"Allowed but failed activation ignored background retry gate");
+   check(EmbeddedAdb.lastConfiguredUsb&&!EmbeddedAdb.lastUserRequested,"Strategy monitoring omitted the USB preflight on background activation");
    check((Long)get("launchRetryAfter")>android.os.SystemClock.elapsedRealtime(),"Failed launch did not set backoff");
    PacketBridge.activate();check(Shizuku.binds==launched+2,"Explicit user activation did not bypass backoff");
    PacketBridge.shutdownWorker();check(!PacketBridge.hasActiveWorker()&&context.getSharedPreferences("packet_resource_ownership",0).getString("worker","").isEmpty(),"Explicit shutdown retained private active-worker record");
@@ -72,7 +73,10 @@ public final class WorkerBridgeHarness {
    check(Shizuku.binds==beforeRestore,"Cancelled automatic launch opened ADB");
    PacketBridge.restoreAutomatically(()->true);
    check(PacketBridge.hasActiveWorker()&&Shizuku.binds==beforeRestore+1,"Automatic restore did not retain the real RPC helper");
+   check(EmbeddedAdb.lastConfiguredUsb&&!EmbeddedAdb.lastUserRequested,"Automatic restoration bypassed the USB preflight");
    check(!Shizuku.target.nativeAlive&&!PacketBridge.hasPendingCleanup(),"Helper recovery started packet strategies");
+   PacketBridge.restoreAutomatically(()->true);
+   check(Shizuku.binds==beforeRestore+1,"Reusing a healthy module triggered a second USB preflight");
    // A recently acknowledged socket may be closed immediately before Start.
    PacketWorkerTransport cached=(PacketWorkerTransport)get("worker");
    Field heartbeat=PacketWorkerTransport.class.getDeclaredField("heartbeat");heartbeat.setAccessible(true);
@@ -144,6 +148,24 @@ public final class WorkerBridgeHarness {
    check("independent_local_verification".equals(verified.optString("stop_confirmation"))&&!PacketBridge.hasPendingCleanup(),"Independent proof was not persisted or did not resolve Stop");
    check(Shizuku.binds==beforeLocal&&PacketControl.calls==stopCalls,"Independent receipt still required one of the unavailable paths");
    check(!PacketBridge.snapshot().contains(proof)&&AppLog.lines.stream().noneMatch(s->s.contains(proof)),"Proof leaked into export/logs");
+   EmbeddedAdb.debuggingOff=false;Shizuku.available=true;
+   Shizuku.target=new FakeTransport();
+   PacketBridge.activate();
+   UsbModeChange.prefs(context).edit().putLong("original",4).commit();
+   FakeTransport usbOwner=Shizuku.target;
+   PacketBridge.deactivateWorker(false);
+   check(usbOwner.usbReturns==1&&UsbModeChange.savedProfile(context)<0,
+         "Module Stop did not return the original profile through the authenticated worker");
+   check(!PacketBridge.hasActiveWorker(),"USB return left the module active");
+   UsbModeChange.prefs(context).edit().putLong("original",4).commit();
+   EmbeddedAdb.wifiDisconnected=true;int beforeReturn=Shizuku.binds;
+   PacketBridge.deactivateWorker(false);
+   check(UsbModeChange.returnPending(context)&&UsbModeChange.savedProfile(context)==4,
+         "Loss of both ADB paths discarded the original profile");
+   EmbeddedAdb.wifiDisconnected=false;
+   PacketBridge.retryUsbReturn(()->true);
+   check(UsbModeChange.savedProfile(context)<0&&!PacketBridge.hasActiveWorker()&&Shizuku.binds==beforeReturn,
+         "Deferred USB return started a module or did not confirm the original profile");
    System.out.println(new JSONObject().put("passed",true).put("checks",checks).put("production_bridge",true).put("production_adapter",true).put("real_loopback_sockets",true).put("android_bootstrap_tested",false));
    success=true;
   }catch(Throwable e){e.printStackTrace();}finally{if(IWorkerLauncher.Stub.server!=null)IWorkerLauncher.Stub.server.close();PacketWorkerTransport w=(PacketWorkerTransport)get("worker");if(w!=null)w.detach();System.exit(success?0:1);}

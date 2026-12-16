@@ -43,11 +43,27 @@ public final class ActivationFixHarness {
    cancel.onStartCommand(intent(cancel,AdbActivationService.PAIR).putExtra(AdbActivationService.CODE,"123456"),0,5);
    int launches=PacketBridge.calls;cancel.onStartCommand(intent(cancel,AdbActivationService.CANCEL),0,6);settled(cancel);check(PacketBridge.calls==launches,"Late pair completion launched a worker after cancellation");EmbeddedAdb.gate=null;
    ((Runnable)field(cancel,"timeout")).run();check(cancel.calls.get(cancel.calls.size()-2).equals("remove"),"Timeout did not remove foreground notification");
-   for(String action:new String[]{AdbActivationService.USB,AdbActivationService.RELEASE}){
-    AdbActivationService explicit=new AdbActivationService();services.add(explicit);explicit.onCreate();explicit.onStartCommand(intent(explicit,action),0,20);settled(explicit);
-    check(explicit.calls.get(0).equals("foreground"),"USB/release missed foreground promotion");
-    check(explicit.stoppedStartId==20&&explicit.calls.contains("remove"),"USB/release did not finish matching foreground operation");
-   }
+   AdbActivationService explicit=new AdbActivationService();services.add(explicit);explicit.onCreate();
+   explicit.onStartCommand(intent(explicit,AdbActivationService.USB),0,20);settled(explicit);
+   check(explicit.calls.get(0).equals("foreground"),"USB activation missed foreground promotion");
+   check(explicit.stoppedStartId==20&&explicit.calls.contains("remove"),"USB activation did not finish its foreground operation");
+   ProxyService.releasingModule=true;
+   try{
+    int calls=PacketBridge.calls;
+    explicit.onStartCommand(intent(explicit,AdbActivationService.ACTIVATE),0,22);
+    check(PacketBridge.calls==calls&&!(Boolean)field(explicit,"operation")&&explicit.stoppedStartId==22,
+        "Activation overlapped a network module shutdown");
+   }finally{ProxyService.releasingModule=false;}
+   AdbActivationService blocked=new AdbActivationService();services.add(blocked);blocked.onCreate();
+   check(ModeSelection.claimRoot(blocked,()->false),"Root could not claim an idle module");
+   try {
+    int calls=PacketBridge.calls;
+    for(String action:new String[]{AdbActivationService.ACTIVATE,AdbActivationService.PAIR,AdbActivationService.USB}){
+     blocked.onStartCommand(intent(blocked,action),0,21);
+     check(PacketBridge.calls==calls&&!(Boolean)field(blocked,"operation"),"Root allowed ordinary activation: "+action);
+     check(ModeSelection.STOP_ROOT.equals(android.widget.Toast.last),"Ordinary activation did not explain the Root conflict");
+    }
+   } finally {ModeSelection.releaseRoot();}
    Build.VERSION.SDK_INT=30;check(notification(s,false).behavior==0,"API 31 notification method used on Android 11");
    Context c=new Context();AdbDiscovery d=new AdbDiscovery(c);d.start();check(c.nsd.legacy==2,"Android 11 discovery fallback missing");d.stop();
    Build.VERSION.SDK_INT=35;c=new Context();d=new AdbDiscovery(c);d.start();

@@ -5,6 +5,7 @@ import android.app.*;
 import android.content.*;
 import android.net.*;
 import android.os.*;
+import android.widget.Toast;
 import java.io.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
@@ -14,6 +15,10 @@ import org.json.JSONObject;
 public final class ProxyService extends Service {
     public static final String START="com.igareck.antidpi.START",STOP="com.igareck.antidpi.STOP",YOUTUBE_START="com.igareck.antidpi.YOUTUBE_START",YOUTUBE_STOP="com.igareck.antidpi.YOUTUBE_STOP",DISCORD_START="com.igareck.antidpi.DISCORD_START",DISCORD_STOP="com.igareck.antidpi.DISCORD_STOP";
     public static final String SCAN_START="com.igareck.antidpi.SCAN_START",SCAN_STOP="com.igareck.antidpi.SCAN_STOP";
+    static final String RELEASE_MODULE="com.igareck.antidpi.RELEASE_MODULE";
+    private static final String RELEASE_MODULE_USB="com.igareck.antidpi.RELEASE_MODULE_USB";
+    private static final String RESTART_MODULE="com.igareck.antidpi.RESTART_MODULE";
+    private static final String RESTART_MODULE_USB="com.igareck.antidpi.RESTART_MODULE_USB";
     static final String REATTACH="com.igareck.antidpi.REATTACH";
     private static final long MONITOR_INTERVAL_MS=700,OFFLINE_MONITOR_INTERVAL_MS=5000;
     private static final String HANDOFF_ACTIVATION_HINT="Верните Wi-Fi и включите беспроводную отладку или запустите модуль по USB. Стратегия восстановится после активации.";
@@ -33,6 +38,8 @@ public final class ProxyService extends Service {
     public static volatile int activeRecipeNumber;
     private final long owner=OWNERS.incrementAndGet();
     private volatile boolean destroyed,packetOwned,stopRequested,runRequested,activeVerbose;
+    private volatile String moduleAction;
+    private volatile boolean restartPending;
     private volatile long generation;
     private volatile int latestStartId;
     private PowerManager.WakeLock wakeLock;
@@ -65,6 +72,13 @@ public final class ProxyService extends Service {
     @Override public int onStartCommand(Intent intent,int flags,int startId){
         latestStartId=startId;
         String action=intent==null?null:intent.getAction();
+        if(moduleAction!=null){
+            if(isRestartAction(moduleAction)&&STOP.equals(action)){
+                restartPending=false;
+                EmbeddedAdb.cancel();
+            }
+            return START_NOT_STICKY;
+        }
         if(REATTACH.equals(action)){
             if(!packetOwned&&!runRequested&&!stopRequested&&!TcpStrategyScan.busy()){
                 final long token=++generation;
@@ -74,11 +88,19 @@ public final class ProxyService extends Service {
         }
         boolean scanStart=SCAN_START.equals(action)||YOUTUBE_START.equals(action)||DISCORD_START.equals(action);
         boolean scanStop=SCAN_STOP.equals(action)||YOUTUBE_STOP.equals(action)||DISCORD_STOP.equals(action);
+        boolean restart=isRestartAction(action);
+        boolean releaseModule=isReleaseAction(action)||restart;
+        if(ModeSelection.rootSelected(this)&&(START.equals(action)||scanStart||releaseModule)){
+            startForeground(NOTICE,notification("Root режим"));
+            failure=UiLanguage.choose(this,ModeSelection.STOP_ROOT,ModeSelection.STOP_ROOT_EN);
+            stopForeground(STOP_FOREGROUND_REMOVE);stopSelfResult(startId);
+            return START_NOT_STICKY;
+        }
         if(scanStart||scanStop){
             WebTarget target=scanTarget(intent);
             if(target==null){if(!running&&!TcpStrategyScan.busy())stopSelfResult(startId);return START_NOT_STICKY;}
             TcpStrategyScan scan=TcpStrategyScan.forTarget(target);
-            if(scanStop){scan.cancelWithTransport(PacketBridge::cancelPending);return START_NOT_STICKY;}
+            if(scanStop){if(!scan.isRootRunning())scan.cancelWithTransport(PacketBridge::cancelPending);return START_NOT_STICKY;}
             if(TcpStrategyScan.busy())return START_NOT_STICKY;
             final int[] numbers;final int parallel=intent.getIntExtra("parallel",3);
             try{numbers=TcpIds.range(intent.getStringExtra("range"));if(parallel<1||parallel>5)throw new IllegalArgumentException("Параллельность: 1–5");}
@@ -93,16 +115,21 @@ public final class ProxyService extends Service {
             WORKER.execute(()->scanWebsite(scan,numbers,parallel,token,startId,resume,priorId,priorPort,priorVerbose,priorUdp,priorQuic,priorDiscord));
             return START_NOT_STICKY;
         }
-        if(TcpStrategyScan.busy()&&!STOP.equals(action))return START_NOT_STICKY;
-        boolean stopping=STOP.equals(action);
+        boolean stopping=STOP.equals(action)||releaseModule;
+        if(TcpStrategyScan.busy()&&!stopping)return START_NOT_STICKY;
         if(!stopping&&!START.equals(action)){if(!running)stopSelfResult(startId);return START_NOT_STICKY;}
         // Repeated Stop acknowledges the same intent; do not spawn another retry
         // loop or replace the generation while cleanup is already being checked.
-        if(stopping&&stopRequested)return START_NOT_STICKY;
+        if(stopping&&stopRequested&&!releaseModule)return START_NOT_STICKY;
         long token=++generation;
         if(stopping){
+            moduleAction=releaseModule?action:null;
+            restartPending=restart;
+            if(releaseModule)ServiceRestoration.pause(this);
+            if(restart)EmbeddedAdb.cancel();
             runRequested=false;stopRequested=true;if(TcpStrategyScan.busy())TcpStrategyScan.cancelActive();PacketBridge.cancelPending();state="Останавливается";
-            startForeground(NOTICE,notification("Остановка собственного движка…"));
+            startForeground(NOTICE,notification(restart?UiLanguage.choose(this,
+                "Перезапуск сетевого модуля…","Restarting network module…"):"Остановка собственного движка…"));
             WORKER.execute(()->stopForUser(token,startId));
         }else{
             ServiceRestoration.manual(this);
@@ -182,7 +209,7 @@ public final class ProxyService extends Service {
                     notifyState(scan.progress);return value;
                 }
                 public void stop(){stopChild();}
-                public boolean keepsTapBetweenBatches(){return true;}
+                public boolean keepsTransportBetweenBatches(){return true;}
             },()->wanted(token)&&!stopRequested);
         }catch(Exception e){
             if(wanted(token)){scan.error=e.getMessage();scan.progress="Проверка прервана: "+e.getMessage();scan.finished=true;AppLog.error(scan.target.label+" service",e);}
@@ -211,7 +238,6 @@ public final class ProxyService extends Service {
         boolean replacing=false;
         try{
             if(!wanted(token))return;Profiles.validate(port);Profiles.Profile profile=Profiles.get(this,id);QuicProfiles.hash(quic);DiscordProfiles.hash(discord);
-            if(Build.VERSION.SDK_INT<30)throw new IOException("Для nfqws2/TAP нужен Android 11 или новее.");
             if(!PacketBridge.permitted()){
                 if(packetOwned&&running){state="Работает";failure="Для смены стратегии активируй сетевой модуль. Текущий движок можно остановить.";watchPacket(token,activeInstance,startId);return;}
                 throw new IOException("Открой «Активация сетевого модуля» и активируй сетевой модуль.");
@@ -350,6 +376,28 @@ public final class ProxyService extends Service {
         },"packet-restore-retry");retry.setDaemon(true);retry.start();
     }
     public static boolean hasRunRequest(){ProxyService service=instance;return service!=null&&service.owns()&&service.runRequested&&!service.stopRequested;}
+    static void requestRestart(Context context,boolean usb){
+        context.startForegroundService(new Intent(context,ProxyService.class)
+            .setAction(usb?RESTART_MODULE_USB:RESTART_MODULE));
+    }
+    static void requestModuleStop(Context context,boolean usb){
+        context.startForegroundService(new Intent(context,ProxyService.class)
+            .setAction(usb?RELEASE_MODULE_USB:RELEASE_MODULE));
+    }
+    private static boolean isReleaseAction(String action){
+        return RELEASE_MODULE.equals(action)||RELEASE_MODULE_USB.equals(action);
+    }
+    private static boolean isRestartAction(String action){
+        return RESTART_MODULE.equals(action)||RESTART_MODULE_USB.equals(action);
+    }
+    static boolean isReleasingModule(){
+        ProxyService service=instance;
+        return service!=null&&service.owns()&&service.moduleAction!=null;
+    }
+    static boolean isRestartingModule(){
+        ProxyService service=instance;
+        return service!=null&&service.owns()&&service.restartPending;
+    }
     private void stopChild(){
         if(packetOwned||PacketBridge.hasPendingCleanup()){
             try{PacketBridge.stop();packetOwned=false;}catch(Exception e){throw new IllegalStateException("Остановка ещё не подтверждена: "+e.getMessage(),e);}
@@ -360,7 +408,11 @@ public final class ProxyService extends Service {
     private void confirmedStop(int startId){state="Остановлен";failure="";running=false;stopForeground(STOP_FOREGROUND_REMOVE);stopSelfResult(latestStartId);}
     private void stopForUser(long token,int startId){
         if(!wanted(token)||!stopRequested)return;
-        try{stopChild();if(wanted(token))confirmedStop(startId);}
+        try{
+            if(restartPending)restartModule(token);
+            stopChild();
+            finishUserStop(token,startId);
+        }
         catch(RuntimeException e){
             if(!wanted(token))return;
             running=false;state=PacketBridge.hasActiveWorker()?"Остановка ожидает очистки":"Остановка ожидает связи";
@@ -374,12 +426,46 @@ public final class ProxyService extends Service {
                     if(!wanted(token)||!stopRequested)return;
                     Future<?> attempt=WORKER.submit(()->{
                         if(!wanted(token)||!stopRequested)return;
-                        try{stopChild();if(wanted(token))confirmedStop(startId);}catch(RuntimeException ignored){}
+                        try{stopChild();finishUserStop(token,startId);}catch(RuntimeException ignored){}
                     });
                     try{attempt.get(20,TimeUnit.SECONDS);}catch(Exception ignored){}
                     if(!PacketBridge.hasPendingCleanup())return;
                 }
             },"packet-stop-retry");retry.setDaemon(true);retry.start();
+        }
+    }
+    private void finishUserStop(long token,int startId){
+        if(!wanted(token))return;
+        if(isReleaseAction(moduleAction)){
+            try{PacketBridge.deactivateWorker(RELEASE_MODULE_USB.equals(moduleAction));}
+            catch(Exception e){
+                EmbeddedAdb.failed("release",e);
+                new Handler(Looper.getMainLooper()).post(()->Toast.makeText(this,
+                    UiLanguage.choose(this,"Не удалось остановить сетевой модуль. Повторите остановку.",
+                        "Could not stop the network module. Try again."),Toast.LENGTH_LONG).show());
+            }
+        }
+        if(wanted(token))confirmedStop(startId);
+    }
+    private void restartModule(long token){
+        boolean usb=RESTART_MODULE_USB.equals(moduleAction);
+        try{
+            AppLog.line("MODULE_RESTART",usb?"Requested over USB":"Requested over Wi-Fi");
+            PacketBridge.restartWorker(usb,()->wanted(token)&&restartPending);
+            AppLog.line("MODULE_RESTART","New network module confirmed");
+        }catch(CancellationException cancelled){
+            AppLog.line("MODULE_RESTART","Cancelled");
+        }catch(Exception error){
+            if(wanted(token)&&restartPending){
+                EmbeddedAdb.failed("restart",error);
+                new Handler(Looper.getMainLooper()).post(()->Toast.makeText(this,
+                    UiLanguage.choose(this,"Не удалось перезапустить сетевой модуль. Проверьте статус активации.",
+                        "Could not restart the network module. Check the activation status."),Toast.LENGTH_LONG).show());
+            }
+        }finally{
+            boolean resumeRestoration=wanted(token)&&restartPending;
+            restartPending=false;
+            if(resumeRestoration)ServiceRestoration.manual(this);
         }
     }
     private void fail(String message,Throwable error,int startId){
@@ -422,12 +508,14 @@ public final class ProxyService extends Service {
         .put("youtube_scan",new JSONObject(TcpStrategyScan.YOUTUBE.summary())).put("discord_scan",new JSONObject(TcpStrategyScan.DISCORD.summary())).put("stop_requested",instance!=null&&instance.stopRequested).put("run_requested",hasRunRequest()).put("no_vpn_service",true).toString(2);}catch(Exception e){return "{}";}}
     private static boolean keepsFailureStatus(){return "Ошибка".equals(state)||ACTIVATION_REQUIRED.equals(state);}
     @Override public void onDestroy(){
-        final boolean cleanup=stopRequested||TcpStrategyScan.busy()||(packetOwned&&!runRequested);
+        final boolean cleanup=stopRequested||TcpStrategyScan.ordinaryBusy()||(packetOwned&&!runRequested);
         destroyed=true;runRequested=false;generation++;
         if(currentOwner==owner){
             if(TcpStrategyScan.busy())TcpStrategyScan.cancelActive();
             if(cleanup)PacketBridge.cancelPending();
+            if(restartPending&&EmbeddedAdb.busy())EmbeddedAdb.cancel();
             instance=null;
+            if(isReleaseAction(moduleAction))ServiceRestoration.retryUsbReturn(this);
         }
         WORKER.execute(()->{
             try{

@@ -71,7 +71,7 @@ public final class PacketBridge {
    }catch(Exception e){return null;}
   }
  }
- public static boolean permitted(){return Build.VERSION.SDK_INT>=30&&(live()!=null||EmbeddedAdb.canActivate());}
+ public static boolean permitted(){return live()!=null||EmbeddedAdb.canActivate();}
  public static boolean hasActiveWorker(){return live()!=null;}
  static void linkLost(PacketWorkerTransport owner,String failure){
   if(owner!=worker||owner.available())return;
@@ -82,11 +82,20 @@ public final class PacketBridge {
  static void linkRestored(PacketWorkerTransport owner){
   if(owner==worker)AppLog.line("PACKET_CONTROL","Authenticated worker link recovered on the same channel");
  }
- public static JSONObject activate()throws Exception{ITransportService target=connect();JSONObject value=new JSONObject(target.status());if(target.getUid()!=2000||value.optInt("uid",-1)!=2000||!AppIdentity.PACKAGE_NAME.equals(value.optString("application_id")))throw new IOException("Не подтверждён сетевой модуль ADB UID 2000");EmbeddedAdb.activated();return value;}
+ public static JSONObject activate()throws Exception{return activateTransport(false,null);}
  private static ITransportService live(){
   PacketWorkerTransport w=worker;return w!=null&&w.available()?w:null;
  }
- public static JSONObject activateUsb()throws Exception{ITransportService target=connect(true,true);JSONObject value=new JSONObject(target.status());if(target.getUid()!=2000||value.optInt("uid",-1)!=2000||!AppIdentity.PACKAGE_NAME.equals(value.optString("application_id")))throw new IOException("Не подтверждён сетевой модуль USB ADB UID 2000");EmbeddedAdb.activated();return value;}
+ public static JSONObject activateUsb()throws Exception{return activateTransport(true,null);}
+ private static JSONObject activateTransport(boolean usb,BooleanSupplier keep)throws Exception{
+  ITransportService target=connect(true,usb,false,keep,true);
+  if(keep!=null&&!keep.getAsBoolean())throw new CancellationException();
+  JSONObject value=new JSONObject(target.status());
+  if(target.getUid()!=2000||value.optInt("uid",-1)!=2000||!AppIdentity.PACKAGE_NAME.equals(value.optString("application_id")))
+   throw new IOException(usb?"Не подтверждён сетевой модуль USB ADB UID 2000":"Не подтверждён сетевой модуль ADB UID 2000");
+  EmbeddedAdb.activated();
+  return value;
+ }
  static int usbDebuggingSetting(){
   PacketWorkerTransport current=worker;
   return current!=null&&current.available()?current.lastUsbDebugging():-1;
@@ -103,7 +112,6 @@ public final class PacketBridge {
   }
  }
  public static void reattachSaved(){new Thread(()->{try{long own=currentRevision();ITransportService t=connect(false,false,true,null);accept(t.status(),own);}catch(Exception ignored){}},"packet-reattach").start();}
- private static ITransportService connect()throws Exception{return connect(true,false);}
  public static boolean reattachOnly(){try{ITransportService t=connect(false,false,true,null);return t.getUid()==2000;}catch(Exception e){return false;}}
  public static void restoreAutomatically(BooleanSupplier keep)throws Exception{
   ITransportService t=connect(true,false,false,keep);
@@ -116,6 +124,15 @@ public final class PacketBridge {
   return connect(allowLaunch,usb,reattachOnly,keep,allowLaunch&&keep==null);
  }
  private static ITransportService connect(boolean allowLaunch,boolean usb,boolean reattachOnly,BooleanSupplier keep,boolean userRequested)throws Exception{
+  return connect(allowLaunch,usb,reattachOnly,keep,userRequested,allowLaunch);
+ }
+ private static ITransportService connect(boolean allowLaunch,boolean usb,boolean reattachOnly,BooleanSupplier keep,boolean userRequested,boolean configureUsb)throws Exception{
+  if(!ModeSelection.beginOrdinary(appContext))throw new IOException(ModeSelection.STOP_ROOT);
+  try{
+   return connectOrdinary(allowLaunch,usb,reattachOnly,keep,userRequested,configureUsb);
+  }finally{ModeSelection.endOrdinary();}
+ }
+ private static ITransportService connectOrdinary(boolean allowLaunch,boolean usb,boolean reattachOnly,BooleanSupplier keep,boolean userRequested,boolean configureUsb)throws Exception{
   synchronized(CONNECT){
    if(keep!=null&&!keep.getAsBoolean())throw new CancellationException();
    ITransportService t=live();if(t!=null)return t;
@@ -133,10 +150,14 @@ public final class PacketBridge {
    if(reattachOnly)throw new IOException("Сохранённый сетевой модуль недоступен");
    if(keep!=null&&!keep.getAsBoolean())throw new CancellationException();
    if(!allowLaunch&&(!EmbeddedAdb.backgroundLaunchAllowed()||ServiceRestoration.usbSettling()||SystemClock.elapsedRealtime()<launchRetryAfter))throw new IOException("Сетевой модуль сейчас недоступен. Открой «Активация сетевого модуля»; запрос очистки сохранён.");
-   if(!usb&&!EmbeddedAdb.canActivate())throw new IOException("Открой «Активация сетевого модуля» и выполни сопряжение ADB.");
+   if(!usb&&!EmbeddedAdb.canActivate())throw new IOException(Build.VERSION.SDK_INT<30
+     ?"Открой «Активация сетевого модуля через USB» и выполни команду ADB на компьютере."
+     :"Открой «Активация сетевого модуля» и выполни сопряжение ADB.");
    if(!usb&&!EmbeddedAdb.wifiConnected())throw new EmbeddedAdb.ActivationRequiredException();
    launchNumber++;String descriptor;
-   try{descriptor=usb?EmbeddedAdb.launchUsbWorker():EmbeddedAdb.launchWorker(userRequested,keep==null?()->true:keep);launchRetryAfter=0;}catch(Exception e){launchRetryAfter=SystemClock.elapsedRealtime()+15000;EmbeddedAdb.failed("launch",e);throw e;}
+   BooleanSupplier wanted=keep==null?()->true:keep;
+   UsbModeChange usbMode=UsbModeChange.activation(appContext,configureUsb);
+   try{descriptor=usb?EmbeddedAdb.launchUsbWorker(usbMode,wanted):EmbeddedAdb.launchWorker(userRequested,wanted,usbMode);launchRetryAfter=0;}catch(Exception e){launchRetryAfter=SystemClock.elapsedRealtime()+15000;EmbeddedAdb.failed("launch",e);throw e;}
    PacketWorkerTransport nextWorker=new PacketWorkerTransport(new JSONObject(descriptor));
    if(keep!=null&&!keep.getAsBoolean()){nextWorker.detach();throw new CancellationException();}
    // A capability is app-private state. snapshot/export must never include it.
@@ -144,6 +165,7 @@ public final class PacketBridge {
     nextWorker.detach();throw new IOException("Не удалось сохранить канал управления сетевым модулем");
    }
    try{nextWorker.confirmRetention();}catch(Exception e){nextWorker.detach();throw e;}
+   if(configureUsb)UsbModeChange.recordActivation(appContext,usbMode!=null);
    PacketWorkerTransport previous=worker;worker=nextWorker;workerDescriptor=descriptor;if(previous!=null)previous.detach();
    EmbeddedAdb.activated();return nextWorker;
   }
@@ -153,7 +175,11 @@ public final class PacketBridge {
  private static void drainBestEffort(ITransportService target){
   try{JSONArray lines=new JSONArray(target.drainLogs());for(int i=0;i<lines.length();i++){
    String line=lines.getString(i);
-   AppLog.line(line.startsWith("[IGARECK_NFQWS2_METRICS]")?"NFQ_METRICS":line.startsWith("[IGARECK_TAP_CLEANUP]")?"TAP_CLEANUP":line.startsWith("[IGARECK_UDP_")||line.startsWith("[IGARECK_DISCORD_")?"UDP_EVENT":"ENGINE",line);
+   String channel=line.startsWith(NativePacketService.AVD_COMPAT_LOG)?"AVD_COMPAT"
+       :line.startsWith("[IGARECK_NFQWS2_METRICS]")?"NFQ_METRICS"
+       :line.startsWith("[IGARECK_TAP_CLEANUP]")?"TAP_CLEANUP"
+       :line.startsWith("[IGARECK_UDP_")||line.startsWith("[IGARECK_DISCORD_")?"UDP_EVENT":"ENGINE";
+   AppLog.line(channel,line);
   }}catch(Exception e){AppLog.line("PACKET_LOG","Журнал сетевого модуля недоступен: "+e.getClass().getSimpleName());}
  }
  public static JSONObject start(String profile,int port,boolean verbose)throws Exception{
@@ -226,7 +252,7 @@ public final class PacketBridge {
  }
  public static JSONObject refresh()throws Exception{return refresh(false,null);}
  static JSONObject refresh(boolean allowBackgroundLaunch,java.util.function.BooleanSupplier keep)throws Exception{
-  long own=currentRevision();ITransportService target=connect(false,false,!allowBackgroundLaunch,keep);String response=target.status();
+  long own=currentRevision();ITransportService target=connect(false,false,!allowBackgroundLaunch,keep,false,allowBackgroundLaunch);String response=target.status();
   accept(response,own);drainBestEffort(target);return new JSONObject(response);
  }
  private static void checkStopped(JSONObject result,String epoch,String expected)throws Exception{
@@ -304,13 +330,96 @@ public final class PacketBridge {
  }
  public static void shutdownWorker()throws Exception{
   synchronized(CONNECT){
-   if(hasPendingCleanup())throw new IOException("Сначала нажми Стоп и дождись подтверждения очистки.");
-   PacketWorkerTransport t=(PacketWorkerTransport)connect(false,false);JSONObject value=new JSONObject(t.status());
-   if(value.optBoolean("native_alive")||!"STOPPED".equals(value.optString("state"))||!value.optBoolean("workspace_cleanup_ok"))throw new IOException("Сначала останови стратегии кнопкой Стоп.");
-   t.shutdown();t.detach();worker=null;workerDescriptor="";
-   if(preferences!=null&&!preferences.edit().remove("worker").remove("worker_apk").commit())throw new IOException("Не удалось удалить запись остановленного сетевого модуля.");
+   requireCleanup();
+   PacketWorkerTransport t=(PacketWorkerTransport)connect(false,false);
+   requireIdle(t);
+   t.shutdown();
+   forgetWorker();
    EmbeddedAdb.deactivated();
   }
+ }
+ static void deactivateWorker(boolean wired)throws Exception{
+  if(!ModeSelection.beginOrdinary(appContext))throw new IOException(ModeSelection.STOP_ROOT);
+  try{
+   synchronized(CONNECT){
+    requireCleanup();
+    PacketWorkerTransport old=null;
+    try{old=(PacketWorkerTransport)connect(false,false,true,null);}
+    catch(Exception unavailable){appLogUsbReturn("No existing module channel",unavailable);}
+    if(old!=null){
+     try{requireIdle(old);}
+     catch(RemoteException unavailable){if(old.available())throw unavailable;old=null;}
+    }
+
+    long original=UsbModeChange.savedProfile(appContext);
+    if(original>=0){
+     UsbModeChange.requestReturn(appContext);
+     if(old!=null)try{
+      long observed=old.restoreUsbProfile(original);
+      if(UsbModeChange.completeReturn(appContext,observed))
+       AppLog.line("USB_MODE","Original USB mode restored through the existing module; unlocked="+observed);
+     }catch(Exception unavailable){appLogUsbReturn("Existing module did not confirm the USB return",unavailable);}
+    }
+
+    if(old!=null)try{old.shutdown();}
+    catch(Exception unavailable){if(old.available())throw unavailable;}
+    forgetWorker();
+    if(UsbModeChange.returnPending(appContext)){
+     boolean wifi=EmbeddedAdb.canActivate()&&EmbeddedAdb.networkReady(appContext);
+     if(wifi||wired)try{EmbeddedAdb.restoreUsbMode(!wifi,()->true);}
+     catch(Exception unavailable){appLogUsbReturn("USB return deferred",unavailable);}
+    }
+    EmbeddedAdb.deactivated();
+   }
+  }finally{ModeSelection.endOrdinary();}
+ }
+ static void retryUsbReturn(BooleanSupplier keep)throws Exception{
+  if(!ModeSelection.beginOrdinary(appContext))return;
+  try{
+   synchronized(CONNECT){
+    if(keep.getAsBoolean()&&UsbModeChange.returnPending(appContext)&&!hasPendingCleanup()&&!hasActiveWorker())
+     EmbeddedAdb.restoreUsbMode(false,keep);
+   }
+  }finally{ModeSelection.endOrdinary();}
+ }
+ private static void requireCleanup()throws IOException{
+  if(hasPendingCleanup())throw new IOException("Сначала нажми Стоп и дождись подтверждения очистки.");
+ }
+ private static void requireIdle(PacketWorkerTransport transport)throws Exception{
+  JSONObject value=new JSONObject(transport.status());
+  if(value.optBoolean("native_alive")||!"STOPPED".equals(value.optString("state"))||!value.optBoolean("workspace_cleanup_ok"))
+   throw new IOException("Сначала останови стратегии кнопкой Стоп.");
+ }
+ private static void forgetWorker()throws IOException{
+  if(preferences!=null&&!preferences.edit().remove("worker").remove("worker_apk").commit())
+   throw new IOException("Не удалось удалить запись остановленного сетевого модуля.");
+  if(worker!=null)worker.detach();
+  worker=null;workerDescriptor="";
+ }
+ private static void appLogUsbReturn(String stage,Exception error){
+  AppLog.line("USB_MODE",stage+": "+error.getClass().getSimpleName());
+ }
+ static void restartWorker(boolean usb,BooleanSupplier keep)throws Exception{
+  if(!ModeSelection.beginOrdinary(appContext))throw new IOException(ModeSelection.STOP_ROOT);
+  try{
+   synchronized(CONNECT){
+    if(!keep.getAsBoolean())throw new CancellationException();
+    if(hasPendingCleanup()){
+     try{stop();}
+     catch(Exception failedStop){
+      if(hasActiveWorker())throw failedStop;
+      // A lost worker may require an empty replacement to check the old resource journal.
+      long before=launchNumber;
+      activateTransport(usb,keep);
+      stop();
+      if(launchNumber!=before)return;
+     }
+    }
+    if(!keep.getAsBoolean())throw new CancellationException();
+    if(reattachOnly())shutdownWorker();
+    activateTransport(usb,keep);
+   }
+  }finally{ModeSelection.endOrdinary();}
  }
  public static boolean hasPendingCleanup(){synchronized(STATE){return cleanupPending;}}
  static boolean hasRequestedStop(){synchronized(STATE){return cleanupPending&&!pendingInstance.isEmpty()&&pendingInstance.equals(cancelRequestedFor);}}

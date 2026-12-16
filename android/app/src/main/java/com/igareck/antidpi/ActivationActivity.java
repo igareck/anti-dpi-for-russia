@@ -17,6 +17,7 @@ import android.text.style.ForegroundColorSpan;
 import android.text.InputType;
 import android.view.View;
 import android.widget.*;
+import java.io.IOException;
 
 /** Guided one-app wireless ADB activation with notification and manual fallbacks. */
 public final class ActivationActivity extends Activity {
@@ -30,17 +31,25 @@ public final class ActivationActivity extends Activity {
     private EditText pairPort,connectPort,code;
     private Button pair,activate,search,cancel,release;
     private CheckBox autoDebug,restore;
+    private UsbModeOptions usbMode;
     private final Runnable refresh=new Runnable(){
         @Override public void run(){draw();main.postDelayed(this,700);}
     };
 
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
+        if (Build.VERSION.SDK_INT < 30) {
+            startActivity(new Intent(this, UsbActivationActivity.class));
+            finish();
+            return;
+        }
         EmbeddedAdb.init(this);
-        LinearLayout page=ui.page("Активация сетевого модуля");
+        LinearLayout page=ui.page(ui.t("Обычный режим", "Regular mode"));
+        ui.add(page, ui.center("Активация сетевого модуля", 18, ScreenUi.ACCENT, true), 14);
         LinearLayout state=ui.card(page);
         status=ui.center("",19,ScreenUi.AMBER,true);
-        status.setAccessibilityHeading(false);ui.add(state,status,6);
+        if (Build.VERSION.SDK_INT >= 28) status.setAccessibilityHeading(false);
+        ui.add(state,status,6);
         reactivationHint=ui.center(ui.t("Ожидайте 15 секунд. Повторная попытка автоматической активации",
             "Wait 15 seconds. Retrying activation automatically"),12,ScreenUi.MUTED,false);
         ui.add(state,reactivationHint,6);
@@ -48,6 +57,13 @@ public final class ActivationActivity extends Activity {
         debuggingStatus=debuggingLine(state,6);
         wifiGuidance=ui.text("",13,ScreenUi.MUTED);ui.add(state,wifiGuidance,6);
         usbDebuggingStatus=debuggingLine(state,0);
+        ui.add(state,ui.text(ui.t("Текущий статус USB-отладки станет доступен после активации Сетевого Модуля",
+            "The current USB debugging status will be available after the network module is activated"),
+            12,ScreenUi.MUTED),0);
+        LinearLayout portRow = ui.row();
+        portRow.setPadding(0, ui.dp(8), 0, 0);
+        ui.addSocksPort(portRow);
+        ui.add(state, portRow, 0);
         usbWarning=ui.text("Внимание! Нажмите на кнопку ниже «Открыть параметры разработчика» и включите USB-отладку, даже если USB не используете. Если USB-отладка выключена, то при смене сети (с Wi-Fi на мобильную) возможен отвал активации!",12,ScreenUi.ERROR);
         usbWarning.setTextColor(debuggingOffColor());
         usbWarning.setTypeface(Typeface.DEFAULT_BOLD);
@@ -58,6 +74,9 @@ public final class ActivationActivity extends Activity {
         ui.add(state,ui.button("Открыть параметры разработчика",v->openDeveloperOptions()),0);
         buildPairing(page);
         buildManual(page,saved);
+        buildStopActions(page);
+        ui.add(page,ui.button("Активация через USB (если нет Wi-Fi, при наличии ПК)",true,
+            v->startActivity(new Intent(this,UsbActivationActivity.class))),16);
         buildOptions(page);
         if(getIntent().getBooleanExtra("from_scan",false))ui.back(page,"Вернуться к проверкам");
         else ui.back(page);
@@ -66,7 +85,7 @@ public final class ActivationActivity extends Activity {
 
     private void buildPairing(LinearLayout page){
         LinearLayout steps=ui.card(page);
-        ui.add(steps,ui.heading("Выполняйте по порядку",18),8);
+        ui.add(steps,ui.center("Выполняйте по порядку",18,ScreenUi.INK,true),8);
         ui.paragraph(steps,"1. Включите режим разработчика на Android 11 или новее. Для этого найдите «Номер сборки» в сведениях об устройстве и нажмите на него семь раз.");
         ui.paragraph(steps,"2. Включите Wi-Fi и подключитесь к точке доступа. В доверенной домашней сети отметьте «Всегда разрешать отладку в этой сети», когда Android покажет запрос.");
         ui.paragraph(steps,Html.fromHtml(ui.en("3. Откройте параметры разработчика. Найдите «Беспроводная отладка» или «Отладка по Wi-Fi», а также «отладка по USB», <b>включите обе отладки</b>, даже если USB не планируете использовать.<br>Если не включить отладку по USB, то при смене сети возможен отвал активации сетевого модуля."),Html.FROM_HTML_MODE_COMPACT));
@@ -94,7 +113,7 @@ public final class ActivationActivity extends Activity {
 
     private void buildManual(LinearLayout page,Bundle saved){
         LinearLayout manual=ui.card(page);
-        ui.add(manual,ui.heading("Ручной ввод",18),6);
+        ui.add(manual,ui.center("Ручной ввод",18,ScreenUi.INK,true),6);
         ui.paragraph(manual,"Если шаг 5 не сработал, откройте параметры разработчика вручную через «Настройки Android». Перейдите в раздел «Беспроводная отладка» («Отладка по Wi-Fi») и нажмите «Сопряжение с помощью кода». Введите шестизначный код и порт из этого окна в поля ниже. Оставьте окно Android открытым, например в режиме разделённого экрана.");
         pairPort=ui.field("Порт сопряжения · автоматически",InputType.TYPE_CLASS_NUMBER);
         if(saved!=null)pairPort.setText(saved.getString("pair_port",""));
@@ -112,16 +131,37 @@ public final class ActivationActivity extends Activity {
         String previous=configured==0?"":Integer.toString(configured);
         connectPort.setText(saved==null?previous:saved.getString("connect_port",previous));
         ui.add(manual,connectPort,8);
-        activate=ui.button("Активировать сетевой модуль",true,v->{
+        activate=ui.button(ui.t("Активировать сетевой модуль\nвручную","Activate the network module\nmanually"),true,v->{
             try{savePorts();saveOptions();send(AdbActivationService.ACTIVATE,null,0);}
             catch(Exception e){ui.toast(e.getMessage());}
         });
-        ui.add(manual,activate,6);
+        activate.setMinHeight(ui.dp(82));
+        activate.setMinimumHeight(ui.dp(82));
+        ui.styleModuleAction(activate,true);
+        ui.add(manual,activate,26);
         ui.add(manual,ui.button("Очистить ручные порты и повторить",v->{
             pairPort.setText("");connectPort.setText("");
             EmbeddedAdb.configure(0,0);
             send(EmbeddedAdb.paired()?AdbActivationService.ACTIVATE:AdbActivationService.SEARCH,null,0);
         }),0);
+    }
+
+    private void buildStopActions(LinearLayout page){
+        LinearLayout actions=ui.card(page);
+        ui.add(actions,ui.center(ui.t("Остановка / Отмена","Stop / Cancel"),18,ScreenUi.INK,true),8);
+        release=ui.button("Остановить сетевой модуль",true,v->ProxyService.requestModuleStop(this,false));
+        ui.styleModuleAction(release,false);
+        ui.add(actions,release,12);
+        ui.note(actions,ui.t(
+            "«Остановить сетевой модуль» завершает стратегию и отключает модуль. Автовосстановление приостанавливается до следующего ручного запуска модуля или стратегии.",
+            "Stop network module stops the strategy and turns off the module. Automatic restoration pauses until you manually start the module or a strategy."));
+        cancel=ui.button("Отменить поиск / активацию",v->{
+            if(ProxyService.isRestartingModule()){
+                startService(new Intent(this,ProxyService.class).setAction(ProxyService.STOP));
+            }else send(AdbActivationService.CANCEL,null,0);
+        });
+        ui.add(actions,cancel,7);
+        cancelHint=ui.text("",13,ScreenUi.MUTED);ui.add(actions,cancelHint,0);
     }
 
     private void buildOptions(LinearLayout page){
@@ -139,16 +179,19 @@ public final class ActivationActivity extends Activity {
             if(checked)ServiceRestoration.visible(this);
         });
         autoDebug.setOnCheckedChangeListener((v,checked)->{saveOptions();ServiceRestoration.optionsChanged(this);});
+        usbMode=new UsbModeOptions(ui,this,options,this::restartModule);
+    }
 
-        LinearLayout actions=ui.card(page);
-        ui.add(actions,ui.button("Активация через USB (если нет Wi-Fi, при наличии ПК)",
-            v->startActivity(new Intent(this,UsbActivationActivity.class))),12);
-        release=ui.button("Остановить сетевой модуль",true,v->send(AdbActivationService.RELEASE,null,0));
-        ui.add(actions,release,8);
-        ui.note(actions,"Кнопка «Стоп» на главном экране останавливает стратегии, сохраняя готовый сетевой модуль. «Остановить сетевой модуль» также приостанавливает автовосстановление до следующего ручного запуска модуля или стратегии.");
-        cancel=ui.button("Отменить поиск / активацию",v->send(AdbActivationService.CANCEL,null,0));
-        ui.add(actions,cancel,7);
-        cancelHint=ui.text("",13,ScreenUi.MUTED);ui.add(actions,cancelHint,0);
+    private void restartModule(){
+        if(!EmbeddedAdb.canActivate()||!EmbeddedAdb.networkReady(this)){
+            startActivity(new Intent(this,UsbActivationActivity.class).putExtra(UsbActivationActivity.RESTART_ON_OPEN,true));
+            return;
+        }
+        try{
+            savePorts();
+            saveOptions();
+            ProxyService.requestRestart(this,false);
+        }catch(Exception error){ui.toast(error.getMessage());}
     }
 
     private void pairManually(){
@@ -230,10 +273,18 @@ public final class ActivationActivity extends Activity {
     }
 
     private void draw(){
-        boolean ready=PacketBridge.hasActiveWorker(),busy=EmbeddedAdb.busy();
+        boolean ready=PacketBridge.hasActiveWorker(),releasing=ProxyService.isReleasingModule();
+        boolean restarting=ProxyService.isRestartingModule(),adbBusy=EmbeddedAdb.busy();
+        boolean busy=adbBusy||releasing;
+        usbMode.draw(busy);
         String activationStatus=EmbeddedAdb.status();
-        status.setText(ui.en(activationStatus));
-        status.setTextColor(ui.color(ready?ScreenUi.GREEN:ScreenUi.AMBER));
+        String displayStatus=ui.en(activationStatus);
+        if(releasing&&(!restarting||!adbBusy)){
+            displayStatus=restarting?ui.t("Сетевой модуль перезапускается","Restarting network module")
+                :ui.t("Сетевой модуль останавливается","Stopping network module");
+        }
+        status.setText(displayStatus);
+        status.setTextColor(ui.color(ready&&!releasing?ScreenUi.GREEN:ScreenUi.AMBER));
         reactivationHint.setVisibility("Требуется повторная активация".equals(activationStatus)?View.VISIBLE:View.GONE);
         description.setVisibility(ready?View.GONE:View.VISIBLE);
         if(!ready)description.setText(ui.en(EmbeddedAdb.detail()));
@@ -250,10 +301,10 @@ public final class ActivationActivity extends Activity {
         automation.setText(ui.en(ServiceRestoration.describe(this)+"\n"+(AutoActivation.permission(this)
             ?"Автовключение отладки доступно. Разрешение сохраняется после перезагрузки."
             :"Разрешение автовключения будет подготовлено сетевым модулем после первого успешного запуска.")));
-        boolean searching=busy||EmbeddedAdb.searching();
+        boolean searching=restarting||!releasing&&(busy||EmbeddedAdb.searching());
         cancel.setEnabled(searching);
         cancelHint.setText(ui.en(searching?"Отмена прервёт выполняющийся поиск или запуск.":"Для остановки стратегий используйте «Стоп» на главном экране."));
-        release.setEnabled(ready&&!busy&&!ProxyService.running&&!ProxyService.hasRunRequest()&&!PacketBridge.hasPendingCleanup());
+        release.setEnabled(!busy&&(ready||UsbModeChange.hasBackup(this)));
         pair.setEnabled(!busy);
         activate.setEnabled(!busy&&(EmbeddedAdb.paired()||ready));
         search.setEnabled(!busy);
@@ -268,6 +319,7 @@ public final class ActivationActivity extends Activity {
     }
     @Override protected void onResume(){
         super.onResume();
+        if (isFinishing()) return;
         PacketBridge.reattachSaved();
         ServiceRestoration.visible(this);
         draw();

@@ -10,7 +10,7 @@ import java.util.concurrent.*;
 import java.util.function.BooleanSupplier;
 import org.json.*;
 
-/** One foreground scan, sequential batches and up to five isolated TCP profiles. */
+/** One foreground scan. The regular transport can isolate up to five TCP profiles per batch. */
 public final class TcpStrategyScan {
     public static final int MAX_SUCCESS=10,MAX_PARALLEL=5;
     private static final EnumMap<WebTarget,TcpStrategyScan> SCANS=new EnumMap<>(WebTarget.class);
@@ -26,6 +26,8 @@ public final class TcpStrategyScan {
     private volatile int dnsErrors,dnsInconclusive;
     private volatile YoutubeProbe.Cancellation cancel;
     private volatile boolean userCancelled;
+    private volatile boolean rootMode;
+    private volatile boolean hasCurrentReport;
     private volatile String httpFailures="";
     private volatile String originOnly="";
     private File report;
@@ -34,9 +36,12 @@ public final class TcpStrategyScan {
     public interface Transport {
         JSONObject start(int[] numbers)throws Exception;
         void stop()throws Exception;
-        default boolean keepsTapBetweenBatches(){return false;}
+        default boolean keepsTransportBetweenBatches(){return false;}
     }
-    interface Attempt {YoutubeProbe.Result probe(int port,YoutubeProbe.Cancellation cancel);}
+    interface Attempt {YoutubeProbe.Result probe(int port,YoutubeProbe.Cancellation cancel)throws IOException;}
+    interface DirectAttempt {
+        YoutubeProbe.Result probe(int port,YoutubeProbe.Cancellation cancel,ScanDoh dns)throws IOException;
+    }
     public synchronized void init(File files){report=new File(files,target.key+"_results.json");
         if(report.isFile())try(InputStream in=new FileInputStream(report)){summary=new JSONObject(new String(Catalogue.bytes(in),StandardCharsets.UTF_8));
             results=target.resultsLabel(summary.optString("successful_text"));error=summary.optString("error");dnsErrors=summary.optInt("dns_errors",0);dnsInconclusive=summary.optInt("dns_inconclusive",0);finished=true;progress=summary.optBoolean("finished")?summary.optString("progress"):"Предыдущая проверка была прервана";
@@ -48,13 +53,37 @@ public final class TcpStrategyScan {
                 progress+="\nПредыдущий результат относится к проверке HTML.";
             if(!target.testsOrigin()&&savedMinimum!=YoutubeProbe.MINIMUM_BYTES)
                 progress+="\nПорог сохранённой проверки: "+savedMinimum/1024+" КиБ · текущий порог: "+YoutubeProbe.MINIMUM_BYTES/1024+" КиБ.";
+            hasCurrentReport=true;
         }catch(Exception ignored){}
     }
-    public boolean reserve(){synchronized(OWNER){if(active!=null)return false;active=this;finished=false;results="";error="";httpFailures="";originOnly="";dnsErrors=0;dnsInconclusive=0;progress="Подготовка проверки "+target.label+"…";userCancelled=false;cancel=new YoutubeProbe.Cancellation();return true;}}
+    public boolean reserve(){
+        return reserve(false);
+    }
+    boolean reserve(boolean root){
+        synchronized(OWNER){
+            if(active!=null)return false;
+            hasCurrentReport=false;
+            finished=false;
+            results="";
+            error="";
+            httpFailures="";
+            originOnly="";
+            dnsErrors=0;
+            dnsInconclusive=0;
+            progress="Подготовка проверки "+target.label+"…";
+            userCancelled=false;
+            rootMode=root;
+            cancel=new YoutubeProbe.Cancellation();
+            active=this;
+            return true;
+        }
+    }
     public static boolean busy(){return active!=null;}
+    static boolean ordinaryBusy(){TcpStrategyScan scan=active;return scan!=null&&!scan.rootMode;}
     public boolean isRunning(){return active==this;}
+    boolean isRootRunning(){return isRunning()&&rootMode;}
     boolean cancelledByUser(){return userCancelled;}
-    public static void cancelActive(){synchronized(OWNER){TcpStrategyScan own=active;if(own!=null)own.cancel();}}
+    public static void cancelActive(){synchronized(OWNER){TcpStrategyScan own=active;if(own!=null&&!own.rootMode)own.cancel();}}
     public void cancel(){cancelWithTransport(()->{});}
     public boolean cancelWithTransport(Runnable transportCancel){synchronized(OWNER){
         if(active!=this)return false;userCancelled=true;YoutubeProbe.Cancellation c=cancel;if(c!=null)c.cancel();
@@ -74,10 +103,42 @@ public final class TcpStrategyScan {
             return "Ошибки DNS помешали оценить часть стратегий. Повтори проверку.";
         return NONE;
     }
+
+    synchronized String displayProgress(boolean english){
+        if(!hasCurrentReport)return finished?"":progress;
+        JSONArray range=summary.optJSONArray("strategies");
+        if(range==null||range.length()==0)return finished?"":progress;
+        String count=summary.optInt("checked")+"/"+range.length();
+        int found=summary.optInt("successful_count",-1);
+        if(found<0){
+            // Older reports stored only the successful strategies.
+            String saved=summary.optString("successful_text").trim();
+            found=saved.isEmpty()?0:saved.split(",\\s+(?=T(?:CP)?[0-9])").length;
+        }
+        String foundText=english
+            ?"Found "+found+(found==1?" strategy":" strategies")
+            :"Найдено "+found+(found==1?" стратегия":found>=2&&found<=4?" стратегии":" стратегий");
+        boolean savedFinished=summary.optBoolean("finished");
+        if(!savedFinished&&isRunning())return (english?"Checking ":"Проверяется ")+count+" - "+foundText;
+        String state;
+        if(!savedFinished)state=english?"Previous check interrupted":"Предыдущая проверка была прервана";
+        else switch(summary.optString("ending")){
+            case "cancelled": state=english?"Check stopped":"Проверка остановлена";break;
+            case "error": state=english?"Check interrupted by an error":"Проверка прервана из-за ошибки";break;
+            default: state=english?"Check complete":"Проверка завершена";
+        }
+        return foundText+" - "+state+(english?" - Checked ":" - Проверено ")+count;
+    }
+
     public static String classify(int success,int completed){return completed<2?"cancelled":success==2?"pass":success==1?"unstable":"fail";}
     public void run(int[] numbers,int parallel,Transport transport,BooleanSupplier wanted){
         try(ScanDoh dns=new ScanDoh()){
             run(numbers,parallel,transport,wanted,(port,token)->YoutubeProbe.probe(port,token,target,dns),dns);
+        }
+    }
+    void runDirect(int[] numbers,int parallel,Transport transport,DirectAttempt probe){
+        try(ScanDoh dns=new ScanDoh()){
+            run(numbers,parallel,transport,()->true,(port,token)->probe.probe(port,token,dns),dns);
         }
     }
     void run(int[] numbers,int parallel,Transport transport,BooleanSupplier wanted,Attempt probe){
@@ -87,7 +148,7 @@ public final class TcpStrategyScan {
         final YoutubeProbe.Cancellation token=cancel;
         JSONArray all=new JSONArray();List<String> successful=new ArrayList<>();int checked=0;long started=System.currentTimeMillis();String ending="complete";
         ExecutorService workers=Executors.newFixedThreadPool(Math.max(1,Math.min(MAX_PARALLEL,parallel)),r->{Thread t=new Thread(r,"website-probe");t.setDaemon(true);return t;});
-        boolean keepTap=transport.keepsTapBetweenBatches();
+        boolean keepTransport=transport.keepsTransportBetweenBatches();
         boolean touchedTransport=false;
         try{
             if(numbers.length==0||parallel<1||parallel>MAX_PARALLEL)throw new IllegalArgumentException("Нужны стратегии 1–484 и параллельность 1–5");
@@ -101,7 +162,8 @@ public final class TcpStrategyScan {
                 try{
                     progress=target.label+": проверено "+checked+"/"+numbers.length+" · найдено "+successful.size()+"/10 · запуск "+batchText(batch);
                     touchedTransport=true;
-                    JSONObject ports=transport.start(batch).getJSONObject("youtube_ports");
+                    JSONObject parameters=transport.start(batch);
+                    JSONObject ports=parameters.getJSONObject("youtube_ports");
                     if(token.stopped()||!wanted.getAsBoolean())break;
                     CompletionService<JSONObject> completed=new ExecutorCompletionService<>(workers);
                     for(int n:batch){
@@ -126,7 +188,7 @@ public final class TcpStrategyScan {
                     }
                 }finally{
                     for(Future<?> f:futures)if(!f.isDone())f.cancel(true);
-                    if(!keepTap)transport.stop();
+                    if(!keepTransport)transport.stop();
                 }
             }
             if(userCancelled||!wanted.getAsBoolean())ending="cancelled";
@@ -143,7 +205,7 @@ public final class TcpStrategyScan {
         }finally{
             token.cancel();workers.shutdownNow();
             try{workers.awaitTermination(2,TimeUnit.SECONDS);}catch(InterruptedException e){Thread.currentThread().interrupt();}
-            if(keepTap&&touchedTransport)try{transport.stop();}catch(Exception cleanup){
+            if(keepTransport&&touchedTransport)try{transport.stop();}catch(Exception cleanup){
                 AppLog.error(target.label+" scan cleanup",cleanup);
                 if(!ending.equals("error")&&!ending.equals("cancelled")){
                     error=String.valueOf(cleanup.getMessage());ending="error";
@@ -155,7 +217,7 @@ public final class TcpStrategyScan {
             userCancelled="cancelled".equals(ending);
             finished=true;
             save(numbers,parallel,started,all,successful,true,ending,checked);
-            // ProxyService clears busy after restoring/cleaning up the normal proxy.
+            // The owning service releases the scan once transport cleanup is accounted for.
         }
     }
     private static JSONObject checkStrategy(int number,int port,YoutubeProbe.Cancellation token,BooleanSupplier wanted,Attempt probe)throws Exception{
@@ -223,11 +285,13 @@ public final class TcpStrategyScan {
     private synchronized void save(int[] numbers,int parallel,long started,JSONArray all,List<String> successful,boolean done,String ending,int checked){
         try{
             JSONArray range=new JSONArray();for(int n:numbers)range.put("T"+n);
-            summary=new JSONObject().put("version",AppLog.VERSION).put("target",target.key).put("url",target.probeUrl()).put("started_ms",started).put("updated_ms",System.currentTimeMillis()).put("strategies",range)
+            summary=new JSONObject().put("version",AppLog.VERSION).put("target",target.key).put("work_mode",rootMode?"root":"ordinary").put("url",target.probeUrl()).put("started_ms",started).put("updated_ms",System.currentTimeMillis()).put("strategies",range)
                 .put("probe_metric",target.testsOrigin()?ORIGIN_METRIC:"html")
                 .put("parallel",parallel).put("success_limit",MAX_SUCCESS).put("attempts_per_strategy",2).put("max_attempts_per_strategy",3).put("minimum_bytes",target.testsOrigin()?0:YoutubeProbe.MINIMUM_BYTES).put("dns_mode","doh").put("dns_errors",dnsErrors).put("dns_inconclusive",dnsInconclusive)
                 .put("http_errors",done?new JSONObject(countHttpFailures(all)):new JSONObject())
-                .put("finished",done).put("ending",ending).put("checked",checked).put("successful_text",String.join(", ",successful)).put("progress",progress).put("error",error).put("results",all);
+                .put("finished",done).put("ending",ending).put("checked",checked).put("successful_count",successful.size())
+                .put("successful_text",String.join(", ",successful)).put("progress",progress).put("error",error).put("results",all);
+            hasCurrentReport=true;
             if(report!=null){File tmp=new File(report.getPath()+".tmp");try(FileOutputStream out=new FileOutputStream(tmp)){out.write(summary.toString(2).getBytes(StandardCharsets.UTF_8));out.getFD().sync();}if(!tmp.renameTo(report))throw new IOException("Cannot save "+target.label+" results");}
         }catch(Exception e){AppLog.line(target.key.toUpperCase(Locale.ROOT)+"_REPORT","Не удалось сохранить результат: "+e.getClass().getSimpleName());}
     }

@@ -15,13 +15,24 @@ final class AdbBootstrap {
  }
  static String pairingCode(String text)throws IOException{String code=text==null?"":text.replaceAll("[\\s-]","");if(!code.matches("[0-9]{6}"))throw new IOException("Введи шестизначный код сопряжения");return code;}
  static String quote(String value)throws IOException{if(value==null||value.indexOf('\0')>=0||value.indexOf('\n')>=0||value.indexOf('\r')>=0)throw new IOException("Invalid bootstrap path");return "'"+value.replace("'","'\"'\"'")+"'";}
- static String script(String apk,String nativeDir,int appUid,String capability,String nonce,boolean process64)throws Exception{
+ static String script(String apk,int appUid,String capability,String nonce,boolean process64)throws Exception{
+  return script(apk,appUid,capability,nonce,process64,false,false);
+ }
+ static String script(String apk,int appUid,String capability,String nonce,boolean process64,boolean configureUsb,boolean restoreOnly)throws Exception{
   WorkerChannel.validateToken(capability);if(!UUID.fromString(nonce).toString().equals(nonce)||appUid<10000)throw new IOException("Invalid bootstrap owner");
-  String marker="IGARECK_"+nonce.replace("-","");
   JSONObject request=new JSONObject().put("protocol",WorkerChannel.PROTOCOL).put("capability",capability).put("app_uid",appUid).put("bootstrap_nonce",nonce);
-  // Toybox forks when the incoming shell job is a group/session leader. The
-  // worker checks the resulting session instead of blindly calling setsid twice.
-  return "if [ \"$(id -u)\" != 2000 ]; then echo IGARECK_ADB_UID_ERROR; exit 1; fi\nif [ ! -x /system/bin/toybox ]; then echo IGARECK_WORKER_ERROR shell MissingToybox 0; exit 1; fi\n(\nexport CLASSPATH="+quote(apk)+"\nexport LD_LIBRARY_PATH="+quote(nativeDir)+"\n/system/bin/toybox setsid -w "+(process64?"/system/bin/app_process64":"/system/bin/app_process32")+" /system/bin --nice-name="+AppIdentity.PACKAGE_NAME+":packet_worker "+PacketWorker.class.getName()+" <<'"+marker+"'\n"+request+"\n"+marker+"\nresult=$?\nif [ \"$result\" != 0 ]; then echo IGARECK_WORKER_ERROR shell LaunchFailed 0; fi\n) &\nwait \"$!\"\n";
+  if(configureUsb)request.put("configure_usb",true).put("restore_usb_only",restoreOnly);
+  // Android 8–10 Toybox may supply setsid without the wait option.
+  // The worker checks session ownership and sends an authenticated receipt.
+  return "if [ \"$(id -u)\" != 2000 ]; then echo IGARECK_ADB_UID_ERROR; exit 1; fi\n"
+    +"if [ ! -x /system/bin/toybox ]; then echo IGARECK_WORKER_ERROR shell MissingToybox 0; exit 1; fi\n"
+    +"(\nunset LD_LIBRARY_PATH\nexport CLASSPATH="+quote(apk)+"\n"
+    +"if /system/bin/toybox setsid -w /system/bin/true >/dev/null 2>&1; then set -- -w; else set --; fi\n"
+    +"printf '%s\\n' "+quote(request.toString())+" | /system/bin/toybox setsid \"$@\" "
+    +(process64?"/system/bin/app_process64":"/system/bin/app_process32")
+    +" /system/bin --nice-name="+AppIdentity.PACKAGE_NAME+":packet_worker "+PacketWorker.class.getName()+"\nresult=$?\n"
+    +"if [ \"$result\" != 0 ]; then echo IGARECK_WORKER_ERROR shell LaunchFailed 0; "
+    +(configureUsb?"exit \"$result\"; ":"")+"fi\n) &\nwait \"$!\"\n";
  }
  static String proof(String capability,String nonce,String descriptor)throws Exception{return WorkerChannel.mac(capability,"adb-bootstrap\n"+WorkerChannel.PROTOCOL+"\n"+nonce+"\n"+descriptor);}
  static JSONObject verify(String capability,String expectedNonce,String nonce,String descriptor,String auth)throws Exception{

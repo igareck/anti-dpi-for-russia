@@ -5,6 +5,7 @@ package com.igareck.antidpi;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.os.Build;
 import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.os.SystemClock;
@@ -38,6 +39,7 @@ import java.math.BigInteger;
 import java.io.IOException;
 import java.net.NetworkInterface;
 import java.util.Enumeration;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.Objects;
 import org.json.JSONObject;
@@ -130,10 +132,33 @@ final class TapSession {
     }
     public String progress(){enforceCaller();synchronized(reportLock){return report.toString();}}
     public void cancel(){enforceCaller();cancelled=true;}
-    private void refuseExistingEthernetOrTap()throws Exception {
-        for(String name:inventory.names()){
-            if(name.startsWith("testtap")||name.startsWith("testtun")||name.matches("eth[0-9]+"))
-                throw new IOException("Existing Ethernet/test interface "+name+"; probe will not change its state");
+    private void refuseExistingEthernetOrTap() throws Exception {
+        String[] names = inventory.names();
+        for (String name : names) {
+            if (name.startsWith("testtap") || name.startsWith("testtun"))
+                throw new IOException("Existing Ethernet/test interface " + name + "; probe will not change its state");
+        }
+
+        boolean android15OrLater = Build.VERSION.SDK_INT >= 35;
+        if (android15OrLater) {
+            Object listed = null;
+            try {
+                listed = ethernetManager.getClass().getMethod("getInterfaceList").invoke(ethernetManager);
+            } catch (ReflectiveOperationException | SecurityException unavailable) {
+                // Firmware without the query still needs the kernel-name guard.
+            }
+            if (listed instanceof List<?>) {
+                List<?> managed = (List<?>) listed;
+                put("ethernet_managed_interfaces", new JSONArray(managed));
+                if (!managed.isEmpty())
+                    throw new IOException("Сервис Ethernet уже отслеживает интерфейсы " + managed + "; отдельный TAP не запрошен.");
+                return;
+            }
+        }
+
+        for (String name : names) {
+            if (name.matches("eth[0-9]+") || (android15OrLater && name.matches("usb[0-9]+")))
+                throw new IOException("Existing Ethernet/test interface " + name + "; probe will not change its state");
         }
     }
     private static String[] interfaceNames()throws Exception {
@@ -171,6 +196,7 @@ final class TapSession {
             for(int attempt=1;;attempt++){
                 put("setup_attempt",attempt);discovers=0;requests=0;frames=0;dhcpPackets=0;
                 try{
+                    step("CHECK_ETHERNET_SERVICE");loadEthernetManager();
                     refuseExistingEthernetOrTap();
                     step("CREATE_TAP");createTap();put("tap",tapName);checkpoint(false);
                     step("ETHERNET_SERVER");enableEthernetForTap();
@@ -196,6 +222,10 @@ final class TapSession {
             put("client_ipv4",PacketBuilder.ipv4(clientIpv4));put("gateway_ipv4",PacketBuilder.ipv4(gatewayIpv4));
             put("dns_ipv4",PacketBuilder.ipv4(dnsIpv4));put("status","TAP_READY");
             deadline=Long.MAX_VALUE;
+        } catch (NoSuchMethodException | ClassNotFoundException e) {
+            put("error_code","ETHERNET_TAP_API_UNAVAILABLE");
+            cleanupAll();
+            throw new IOException("В прошивке недоступен API Ethernet/TAP для запуска стратегии ("+e.getMessage()+").",e);
         } catch(Exception e){cleanupAll();throw e;} finally {busy.set(false);}
     }
     boolean reusable(){
@@ -298,13 +328,26 @@ final class TapSession {
                 && tapFd.getFileDescriptor().valid();
     }
 
+    @SuppressWarnings("WrongConstant")
+    private void loadEthernetManager() throws IOException {
+        long identity = Binder.clearCallingIdentity();
+        try {
+            ethernetManager = context.getSystemService("ethernet");
+            if (ethernetManager == null) {
+                put("error_code", "ETHERNET_SERVICE_UNAVAILABLE");
+                throw new IOException("В этом образе Android недоступен системный сервис Ethernet");
+            }
+        } finally {
+            Binder.restoreCallingIdentity(identity);
+        }
+    }
+
     /*
      * ============================================================
      * ENABLE ETHERNET SERVER MODE
      * ============================================================
      */
 
-    @SuppressWarnings("WrongConstant")
     @SuppressLint("PrivateApi")
     private void enableEthernetForTap() throws Exception {
         if (tapName == null || tapFd == null) {
@@ -314,11 +357,6 @@ final class TapSession {
         long identity = Binder.clearCallingIdentity();
 
         try {
-            ethernetManager = context.getSystemService("ethernet");
-            if (ethernetManager == null) {
-                throw new IllegalStateException("EthernetManager unavailable");
-            }
-
             checkpoint(true);testInterfacesIncluded=true;
             ethernetManager.getClass().getMethod("setIncludeTestInterfaces", boolean.class).invoke(ethernetManager, true);
 

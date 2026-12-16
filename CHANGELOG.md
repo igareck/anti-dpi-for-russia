@@ -1,5 +1,22 @@
 # Changelog / История изменений
 
+## 2.0 — Android v2.0 / Windows v1.0 / Linux v1.1
+
+| English | Русский |
+| --- | --- |
+| Added Root Mode with IPv4 traffic processing via nfqws2 and NFQUEUE, as in the Linux version. Normal Mode (Regular Mode) uses the network module and a local SOCKS5 proxy. | Добавлен Root режим с обработкой IPv4-трафика через nfqws2 и NFQUEUE, как в Linux-версии. Обычный режим использует сетевой модуль и локальный SOCKS5. |
+| Root Mode: requires Android 8 and later. | Root режим: активация доступна с Android 8. |
+| Regular Mode: USB activation supports Android 8 and later. Wi-Fi activation requires Android 11 or later. | Обычный режим: USB-активация доступна с Android 8, а активация по Wi-Fi — с Android 11. |
+| Configure the local SOCKS5 port on the network module menu. | Порт локального SOCKS5 настраивается в меню сетевого модуля. |
+| Website checks support 1–5 parallel TCP strategy checks in Regular and Root modes. | В Обычном и Root режимах проверка сайтов поддерживает от одной до пяти параллельных проверок TCP-стратегий. |
+| Added a manual check for updates from GitHub in Settings. Android asks you to confirm installation of the downloaded APK. | Добавлена ручная проверка обновлений из GitHub в настройках. Установку загруженного APK нужно подтвердить в Android. |
+| Fixed an issue causing intermittent activation loss in the network module (Regular Mode), most commonly after switching from Wi-Fi to mobile data: a new option, “Change system USB mode on activation”, has been added to the network module menu. It is enabled by default. On activation, the network module saves the current USB configuration and selects a mode without file transfer. Stopping the module restores the saved configuration. The module must be restarted after enabling or disabling this option. | Исправлена проблема периодической потери активации сетевого модуля (обычный режим), чаще всего возникавшая после перехода с Wi-Fi на мобильную сеть: в меню сетевого модуля добавлена новая опция «Менять системный режим USB при активации». Опция включена по умолчанию. При активации сетевой модуль сохраняет текущую конфигурацию USB и выбирает режим без передачи файлов. При остановке модуль возвращает сохранённую USB-конфигурацию. После включения/отключения опции требуется перезапуск модуля. |
+| Fixed an issue that could incorrectly block strategy startup in Regular mode. Improved Ethernet interface detection and resource checks during network module startup and shutdown. The cleanup check could mistakenly identify the device's Ethernet interface `eth0` as an Igareck AntiDPI interface left over from a previous run, causing startup to fail with an `IOException`. | Исправлена ложная блокировка запуска стратегии в обычном режиме. Уточнено обнаружение интерфейсов Ethernet и проверка ресурсов при запуске и остановке сетевого модуля. При проверке ресурсов предыдущего запуска приложение могло принять штатный Ethernet-интерфейс `eth0` за остаточный интерфейс Igareck AntiDPI и прервать запуск с `IOException`. |
+| Fixed main screen recovery after the Android System WebView renderer exits. If it exits in the background, Igareck AntiDPI recreates the WebView when you return to the app. | Исправлено восстановление главного меню после завершения процесса отрисовки Android System WebView. Если это произошло в фоне, Igareck AntiDPI пересоздаёт WebView при возвращении в приложение. |
+| In-app screens now follow the main menu's responsive layout. In portrait, they fill the available width. In landscape, the container is centered and capped at 760 dp. With 16 dp of padding on each side, up to 728 dp is available for content. | Внутренние экраны приведены к схеме вёрстки главного меню. В портретной ориентации они занимают всю доступную ширину. В альбомной ориентации контейнер центрируется и ограничивается шириной 760 dp. С учётом боковых отступов по 16 dp для содержимого остаётся до 728 dp. |
+| Adapted the main menu for older Android System WebView versions, including on Android 8. Restored rounded corners on mode buttons and drop-down menus, along with text sizes and spacing. | Адаптирована вёрстка главного меню для старых версий Android System WebView, в том числе на Android 8. Восстановлены скругления кнопок режимов и выпадающих списков, размеры текста и отступы. |
+| This release includes unchanged Windows v1.0 and Linux v1.1 files from `v1.3`. | В релиз входят неизмененные файлы Windows v1.0 и Linux v1.1 из `v1.3`. |
+
 ## 1.3 — Android v1.1 / Windows v1.0 / Linux v1.1
 
 | English | Русский |

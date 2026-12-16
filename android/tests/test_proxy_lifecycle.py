@@ -10,7 +10,7 @@ result={'fixture_json_sha256':hashlib.sha256(pathlib.Path(a.json_jar).read_bytes
 
 def compile_run(source,tag):
  classes=out/tag;classes.mkdir(exist_ok=True);cp=f'{a.json_jar}:{a.android_jar}'
- actual=[source/(x+'.java') for x in ('AppIdentity','PacketBridge','ProxyService','NativePacketService','Catalogue','PacketCommand','QuicProfiles','DiscordProfiles','Profiles','ProfileFilter','ProfileStatus','PacketRecovery','StopVerifier','TcpIds','YoutubeProbe','TcpStrategyScan','WebTarget','ProxyOptions','WorkerChannel','UiLanguage')]
+ actual=[source/(x+'.java') for x in ('AppIdentity','PacketBridge','ProxyService','NativePacketService','Catalogue','PacketCommand','QuicProfiles','DiscordProfiles','Profiles','ProfileFilter','ProfileStatus','PacketRecovery','StopVerifier','TcpIds','YoutubeProbe','TcpStrategyScan','WebTarget','ProxyOptions','WorkerChannel','UiLanguage','ModeSelection')]
  use=[f for f in fixtures if f.name!="Profiles.java"]
  subprocess.run([str(javac),'-encoding','UTF-8','-source','17','-target','17','-cp',cp,'-d',str(classes),*[str(f) for f in use+actual]],check=True)
  cmd=[str(java),f'-Digareck.test.native={native}',f'-Digareck.test.assets={root / "app/src/main/assets"}','-cp',f'{classes}:{cp}','com.igareck.antidpi.'+'LifecycleHarness']

@@ -7,6 +7,13 @@ final class PacketBridge {
  static volatile int launches, reattachCalls;
  static volatile CountDownLatch entered, release;
 
+ static volatile int usbReturns;
+ static void retryUsbReturn(BooleanSupplier keep){
+  if(keep.getAsBoolean()&&UsbModeChange.pending){
+   usbReturns++;
+   UsbModeChange.pending=false;
+  }
+ }
  static boolean hasActiveWorker(){return alive;}
  static boolean reattachOnly(){
   reattachCalls++;

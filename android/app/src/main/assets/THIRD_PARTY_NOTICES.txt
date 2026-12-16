@@ -1,4 +1,4 @@
-Igareck AntiDPI Android · v1.1
+Igareck AntiDPI Android · v2.0
 Copyright (C) 2026 Igor Krauch (github.com/igareck).
 The application, catalogue integration and TAP/SOCKS adapters are licensed
 under GPL-3.0-or-later. Corresponding application source and build scripts are
@@ -7,7 +7,7 @@ The launcher icon, Start / Apply button art and original dashboard callouts
 were supplied with the project design. The dashboard is available in Russian
 and English.
 
-Packet engine
+Packet engine in regular mode
 
 • nfqws2 from bol-van/zapret2, MIT, commit
   038c97e5819df10f8e8c22a2f1fffe57f2f7379b. See licenses/Zapret2-MIT.txt.
@@ -22,6 +22,23 @@ Packet engine
 • Desktop catalogue and ActualTLS compatibility guard from
   igareck/anti-dpi-for-russia, commit 67c57d9e332b224c57c4f27c3087e3fcdc9f0482.
   Catalogue 20261023_public_v1, 484 TCP profiles.
+
+Root mode
+
+• Android nfqws2 binaries and the zapret-lib.lua and zapret-antidpi.lua
+  scripts from bol-van/zapret2 v1.0.8.
+  The zapret2 code is licensed under MIT. See licenses/Zapret2-MIT.txt
+  and root/LICENSE-zapret2.txt.
+  Source and build files: https://github.com/bol-van/zapret2/releases/tag/v1.0.8
+  The release archive hash is recorded in BUILD_INFO.json.
+• LuaJIT 2.1.1756211046, MIT. See licenses/LuaJIT-COPYRIGHT.txt.
+  Project: https://luajit.org/
+• libnetfilter_queue and libnfnetlink, GPL-2.0-or-later.
+  See licenses/GPL-2.0.txt.
+  Source: https://www.netfilter.org/projects/libnetfilter_queue/downloads.html
+  Source: https://www.netfilter.org/projects/libnfnetlink/downloads.html
+• libmnl, LGPL-2.1-or-later. See licenses/LGPL-2.1.txt.
+  Source: https://www.netfilter.org/projects/libmnl/downloads.html
 
 Android activation and TLS
 
@@ -48,7 +65,8 @@ Android activation and TLS
 • Bouncy Castle bcprov/bcpkix/bcutil 1.81, MIT. See licenses/BouncyCastle-MIT.txt.
   Source https://github.com/bcgit/bc-java/tree/r1rv81
 
-Dependency versions and hashes are listed in DEPENDENCIES.json. Pinned native
-and vendored Java sources are included in the source archive. Karing, Exclave,
+Java and JNI dependency versions and hashes are listed in DEPENDENCIES.json.
+The source archive includes the regular-mode native code and vendored Java
+sources. Karing, Exclave,
 v2rayNG, FlClash, Orbot and InviZible Pro are separately installed clients
 described in the app guides.

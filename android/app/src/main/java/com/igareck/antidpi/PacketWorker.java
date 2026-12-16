@@ -39,6 +39,12 @@ public final class PacketWorker {
    if(input.getInt("protocol")!=WorkerChannel.PROTOCOL)throw new SecurityException("Bootstrap protocol mismatch");
    String bootstrapNonce=input.getString("bootstrap_nonce");java.util.UUID.fromString(bootstrapNonce);
    int appUid=input.getInt("app_uid");phase="context";Context context=context(appUid);if(AppIdentity.resolve(context).uid!=appUid)throw new SecurityException("Worker app UID mismatch");
+   if(input.optBoolean("configure_usb")){
+    phase="usb_mode";
+    try{UsbModeChange.runShell(context,input);}
+    catch(Exception unavailable){android.util.Log.w("Igareck", "USB mode was not confirmed", unavailable);}
+    if(input.optBoolean("restore_usb_only"))return;
+   }
    phase="engine";
    final NativePacketService service=new NativePacketService(context,true,capability);final IBinder owner=new Binder();
    ActivationPermission.grantToOwnApp(context,appUid);
@@ -53,6 +59,11 @@ public final class PacketWorker {
       case "metrics":return service.snapshotMetrics();
       case "stop":return service.stopProxy(a.getString("instance"));
       case "recover":return service.recoverProxy(a.getString("instance"),a.getString("epoch"));
+      case "restore_usb":
+       JSONObject status=new JSONObject(service.status());
+       if(status.optBoolean("native_alive")||!"STOPPED".equals(status.optString("state"))||!status.optBoolean("workspace_cleanup_ok"))
+        throw new IllegalStateException("The network module must be idle before returning the USB mode");
+       return Long.toString(UsbModeChange.restoreDefault(context,a.getLong("profile")));
       case "start":return service.startProxyUdpDiscord(a.getString("profile"),a.getInt("port"),a.getBoolean("verbose"),owner,a.getString("instance"),a.getBoolean("udp"),a.getString("quic"),a.getString("discord"));
       case "scan":JSONArray j=a.getJSONArray("numbers");if(j.length()<1||j.length()>5)throw new IllegalArgumentException("Parallel count must be 1–5");int[] n=new int[j.length()];for(int i=0;i<n.length;i++)n[i]=j.getInt(i);return service.startYoutube(n,owner,a.getString("instance"));
       case "shutdown":new Thread(()->{try{Thread.sleep(300);}catch(InterruptedException ignored){}service.destroy();},"packet-user-shutdown").start();return "{}";

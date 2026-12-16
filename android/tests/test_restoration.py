@@ -8,7 +8,7 @@ shared=r/'tests/usb_activation/java'
 for name in ['android/content/SharedPreferences.java','android/os/SystemClock.java','android/provider/Settings.java']:files[name]=shared/name
 files.update({str(f.relative_to(shared)):f for f in (shared/'android/net/wifi').glob('*.java')})
 new=r/'tests/restoration/java';files.update({str(f.relative_to(new)):f for f in new.rglob('*.java')})
-prod=r/'app/src/main/java/com/igareck/antidpi';src=list(files.values())+[base/'com/igareck/antidpi/UiLanguage.java']+[prod/n for n in ['AutoActivation.java','ServiceRestoration.java','RestorationService.java','RestorationJobService.java','RestorationReceiver.java']]
+prod=r/'app/src/main/java/com/igareck/antidpi';src=list(files.values())+[base/'com/igareck/antidpi/UiLanguage.java']+[prod/n for n in ['AutoActivation.java','ServiceRestoration.java','RestorationService.java','RestorationJobService.java','RestorationReceiver.java','ModeSelection.java']]
 subprocess.run([a.jdk+'/bin/javac','-encoding','UTF-8','-cp',a.json_jar,'-d',str(out),*map(str,src)],check=True)
 run=subprocess.run([a.jdk+'/bin/java','-cp',str(out)+':'+a.json_jar,'com.igareck.antidpi.RestorationHarness'],capture_output=True,text=True,timeout=25)
 (out/'stdout.log').write_text(run.stdout);(out/'stderr.log').write_text(run.stderr)

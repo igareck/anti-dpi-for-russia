@@ -27,7 +27,7 @@ on:
       android_version:
         description: 'Android version (must match versionName in AndroidManifest.xml)'
         required: true
-        default: '1.1'
+        default: '2.0'
         type: string
 
 permissions:
@@ -131,7 +131,7 @@ jobs:
           compression-level: 0
 
   android:
-    name: Android 11+ universal APK
+    name: Android 8+ universal APK
     if: inputs.platform == 'android' || inputs.platform == 'all'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -211,8 +211,8 @@ jobs:
       - name: Upload unsigned Android APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Igareck-Android-11-Universal-v${{ inputs.android_version }}-unsigned
-          path: android/dist/Igareck_AntiDPI_v${{ inputs.android_version }}_Android_11+_Universal.unsigned.apk
+          name: Igareck-Android-8-Universal-v${{ inputs.android_version }}-unsigned
+          path: android/dist/Igareck_AntiDPI_v${{ inputs.android_version }}_Android_8+_Universal.unsigned.apk
           if-no-files-found: error
           retention-days: 14
           compression-level: 0

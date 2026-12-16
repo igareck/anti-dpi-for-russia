@@ -15,9 +15,26 @@ fixtures={
 'com/igareck/antidpi/AdbRuntimeHarness.java':r'''package com.igareck.antidpi;
 import android.content.Context;import android.os.*;import android.provider.Settings;import java.util.*;import java.util.concurrent.*;import java.util.function.*;import org.json.*;
 public class AdbRuntimeHarness {
- static int checks;static Context c;static void check(boolean ok,String s){checks++;if(!ok)throw new AssertionError(s);}
+ static int checks;static Context c;static int usbBoots;static void check(boolean ok,String s){checks++;if(!ok)throw new AssertionError(s);}
  static void await(BooleanSupplier p)throws Exception{long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(4);while(!p.getAsBoolean()){if(System.nanoTime()>until)throw new AssertionError("Fixture timeout");Thread.sleep(5);}}
- public static void reply(JSONObject q,String d)throws Exception{String cap=q.getString("capability"),nonce=q.getString("bootstrap_nonce");EmbeddedAdb.bootstrapReply(nonce,d,AdbBootstrap.proof(cap,nonce,d));}
+ public static void reply(JSONObject q,String d)throws Exception{
+  String cap=q.getString("capability"),nonce=q.getString("bootstrap_nonce");
+  if(q.optBoolean("configure_usb")){
+   Bundle status=new Bundle();
+   status.putString("capability",cap);status.putString("nonce",nonce);
+   status.putBoolean("debug_enabled",true);status.putBoolean("can_restore_current",true);status.putBoolean("readable",true);
+   status.putLong("current",usbBoots==0?4:0);
+   Bundle plan=EmbeddedAdb.usbModeCall("plan",status);
+   if(usbBoots++==0){
+    check(plan.getBoolean("write")&&plan.getLong("target")==0,"Manual Wi-Fi activation did not start the requested write");
+    AdbClient.good=33333;SystemProperties.port="33333";
+    return; // adbd and this stream disappear before the verification reply
+   }
+   check(!plan.getBoolean("write")&&plan.getLong("target")==0,"Wi-Fi reconnect repeated the USB write");
+   EmbeddedAdb.usbModeCall("verify",status);
+  }
+  EmbeddedAdb.bootstrapReply(nonce,d,AdbBootstrap.proof(cap,nonce,d));
+ }
  static void reset(){AdbClient.calls.clear();Settings.Global.history.clear();Settings.Global.value=1;Settings.Global.revive=false;Settings.Global.denied=false;SystemProperties.port="";c.permission=true;c.cm.wifi=true;PacketBridge.active=false;AutoActivation.configure(c,true);c.getSharedPreferences("embedded_adb",0).edit().putInt("last_connect_port",11111).putInt("connect_port",0).apply();}
  static void reject(Callable<String> op,String text)throws Exception{boolean failed=false;try{op.call();}catch(Exception expected){failed=true;}check(failed,text);}
  static CompletableFuture<String> run(boolean requested,BooleanSupplier keep){return CompletableFuture.supplyAsync(()->{try{return EmbeddedAdb.launchWorker(requested,keep);}catch(Exception e){throw new CompletionException(e);}});}
@@ -52,12 +69,18 @@ public class AdbRuntimeHarness {
   check(new JSONObject(EmbeddedAdb.launchWorker(false)).getInt("protocol")==18,"Return of connected Wi-Fi did not recover");
   check(Settings.Global.history.equals(Arrays.asList(1)),"Background recovery cycled an already-sufficient Wi-Fi state");
   check(!EmbeddedAdb.busy()&&!EmbeddedAdb.searching(),"Wi-Fi startup leaked activation resources");
+  reset();SystemProperties.port="22222";UsbModeChange.enable(c,true);
+  EmbeddedAdb.launchWorker(false,()->true,true);
+  check(usbBoots==2&&AdbClient.calls.equals(Arrays.asList(22222,33333)),
+      "Automatic Wi-Fi activation failed to reconnect to the new TLS endpoint");
+  check(UsbModeChange.hasBackup(c)&&UsbModeChange.APPLIED.equals(UsbModeChange.result(c)),
+      "Wi-Fi retry did not keep the backup and verify the applied mode");
   System.out.println(new JSONObject().put("passed",true).put("checks",checks).put("production_embedded_adb_recovery",true).put("android_adbd","explicit fixtures; scaled clock").put("physical_samsung_tested",false));
  }
 }'''}
 for n,t in fixtures.items():f=out/'fixtures'/n;f.parent.mkdir(parents=True,exist_ok=True);f.write_text(t);files[n]=f
 prod=r/'app/src/main/java/com/igareck/antidpi'
-src=list(files.values())+[prod/n for n in ['EmbeddedAdb.java','AdbBootstrap.java','AutoActivation.java','UsbActivationProvider.java','WorkerChannel.java','WirelessDebugging.java','AdbDiscovery.java','AdbDiscoveryState.java','AdbPorts.java','WorkerFailure.java','AppIdentity.java','ActivationPermission.java']]
+src=list(files.values())+[prod/n for n in ['EmbeddedAdb.java','AdbBootstrap.java','AutoActivation.java','UsbActivationProvider.java','UsbModeChange.java','WorkerChannel.java','WirelessDebugging.java','AdbDiscovery.java','AdbDiscoveryState.java','AdbPorts.java','WorkerFailure.java','AppIdentity.java','ActivationPermission.java']]
 subprocess.run([a.jdk+'/bin/javac','-encoding','UTF-8','-cp',a.json_jar,'-d',str(out),*map(str,src)],check=True)
 run=subprocess.run([a.jdk+'/bin/java','-cp',str(out)+':'+a.json_jar,'com.igareck.antidpi.AdbRuntimeHarness'],capture_output=True,text=True,timeout=30)
 (out/'stdout.log').write_text(run.stdout);(out/'stderr.log').write_text(run.stderr)

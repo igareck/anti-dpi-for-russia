@@ -37,6 +37,9 @@ final class PacketWorkerTransport extends ITransportService.Stub {
  boolean available(){return !detached&&!connectionRefused&&System.nanoTime()-lastReply<STALE_NS;}
  void confirmRetention()throws RemoteException{call("retain",new JSONObject(),2500);}
  void shutdown()throws RemoteException{call("shutdown",new JSONObject(),5000);}
+ long restoreUsbProfile(long profile)throws RemoteException{
+  return Long.parseLong(call("restore_usb",put(args(),"profile",profile),5000));
+ }
  void detach(){detached=true;heartbeat.shutdownNow();}
  private String call(String op,JSONObject a,int timeout)throws RemoteException{
   try{String result=client.call(op,a,timeout);replyArrived();return result;}

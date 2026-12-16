@@ -62,14 +62,19 @@ public class TapStartupHarness {
  public static int created,closed,released,stops,visibility,readiness,discovers,requests,offerAfter=1,ackAfter=1;public static boolean firstFails,never,getterDenied,hidden,failStop,wrongXid;static long offerDelay,firstDiscoverAt=-1;public static boolean dropStart,denyStart;
  public static int heldRequests;
  public static String advertisedTap;
- public static boolean keepStaleTap,unavailableFirst;
+ public static boolean keepStaleTap,unavailableFirst,ethernetMissing;
  public static Runnable onWrite;public static final ArrayDeque<byte[]> queue=new ArrayDeque<>();static int checks;
  public static class Tap {final ParcelFileDescriptor fd;Tap()throws Exception{fd=new ParcelFileDescriptor();}public String getInterfaceName(){return "testtap"+created;}public ParcelFileDescriptor getFileDescriptor(){return fd;}}
  public static class TestNetwork {public Tap createTapInterface()throws Exception{created++;discovers=requests=0;return new Tap();}}
- public static class C extends Context {public Object getSystemService(String s){return s.equals("test_network")?new TestNetwork():new android.net.EthernetManager();}}
+ public static class C extends Context {
+  public Object getSystemService(String name){
+   if(name.equals("test_network"))return new TestNetwork();
+   return ethernetMissing?null:new android.net.EthernetManager();
+  }
+ }
  static void check(boolean ok,String s){checks++;if(!ok)throw new AssertionError(s);}
  static void reset(){created=closed=released=stops=visibility=readiness=discovers=requests=0;offerAfter=ackAfter=1;firstFails=never=getterDenied=hidden=failStop=wrongXid=false;queue.clear();onWrite=null;SystemClock.offset=0;offerDelay=0;firstDiscoverAt=-1;dropStart=denyStart=false;
-  heldRequests=0;advertisedTap=null;keepStaleTap=unavailableFirst=false;
+  heldRequests=0;advertisedTap=null;keepStaleTap=unavailableFirst=ethernetMissing=false;
  }
  static void u16(byte[] b,int p,int n){b[p]=(byte)(n>>8);b[p+1]=(byte)n;}
  static byte[] reply(byte[] client,int type){byte[] b=client.clone();u16(b,34,67);u16(b,36,68);int d=42;b[d]=2;System.arraycopy(new byte[]{10,1,2,3},0,b,d+16,4);System.arraycopy(new byte[]{10,1,2,1},0,b,26,4);Arrays.fill(b,d+240,b.length,(byte)0);int p=d+240;b[p++]=53;b[p++]=1;b[p++]=(byte)type;for(int opt:new int[]{54,3,6}){b[p++]=(byte)opt;b[p++]=4;System.arraycopy(new byte[]{10,1,2,1},0,b,p,4);p+=4;}b[p]=(byte)255;return b;}
@@ -82,6 +87,26 @@ public class TapStartupHarness {
  }
  static TapSession fresh(){return new TapSession(new C(),null,()->new String[0]);}
  static JSONObject value(TapSession t)throws Exception{return new JSONObject(t.progress());}
+ static void checkMissingEthernet()throws Exception{
+  reset();
+  ethernetMissing=true;
+  TapSession tap=fresh();
+  boolean failed=false;
+  try { tap.open(); } catch(java.io.IOException expected) {
+   failed=expected.getMessage().contains("Ethernet");
+  }
+  JSONObject report=value(tap);
+  check(failed&&report.getString("error_code").equals("ETHERNET_SERVICE_UNAVAILABLE"),
+      "Missing Ethernet service was not reported");
+  check(report.getString("stage").equals("CHECK_ETHERNET_SERVICE")&&created==0&&stops==0
+      &&heldRequests==0&&visibility==0&&report.getBoolean("cleanup_ok"),
+      "Missing Ethernet service caused a TAP or tethering side effect");
+  ethernetMissing=false;
+  tap.open();
+  check(created==1&&value(tap).getString("status").equals("TAP_READY"),
+      "TAP could not start after Ethernet became available");
+  tap.close();
+ }
  static void checkStaleTapRecovery()throws Exception{
   reset();
   created=61;
@@ -158,6 +183,7 @@ public class TapStartupHarness {
   checkStaleTapRecovery();
   checkUnavailableThenReady();
   checkUnusableTetheringSelections();
+  checkMissingEthernet();
   System.out.println(new JSONObject().put("passed",true).put("checks",checks).put("production_tap_open_and_dhcp",true).put("android_managers_frames_clock_inventory","injected fixtures").put("physical_samsung_tested",false));
  }
 }'''}

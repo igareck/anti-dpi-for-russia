@@ -10,7 +10,7 @@ import java.util.*;
 import java.util.zip.*;
 
 public final class AppLog {
-    public static final String VERSION = "1.1";
+    public static final String VERSION = "2.0";
     private static final Object LOCK = new Object();
     private static final ArrayDeque<String> TAIL = new ArrayDeque<>();
     private static final SimpleDateFormat TIME = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
@@ -115,6 +115,7 @@ public final class AppLog {
             put(zip,"packet_state.json",PacketBridge.snapshot());
             put(zip,"activation_state.json",EmbeddedAdb.snapshot());
             put(zip, "runtime_state.json", ProxyService.snapshot());
+            put(zip, "root_state.json", RootPacketService.snapshot());
             put(zip, "diagnostics.json", Diagnostics.summary());
             for(WebTarget website:WebTarget.values())put(zip,website.key+"_results.json",TcpStrategyScan.forTarget(website).summary());
             put(zip, "logging_state.txt", writerState() + "\n");

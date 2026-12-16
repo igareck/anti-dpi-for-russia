@@ -11,6 +11,36 @@ import org.json.*;
 public final class CatalogueHarness {
  static int checks;
  static void check(boolean b,String s){checks++;if(!b)throw new AssertionError(s);}
+
+ private static void checkAvdTcp(Catalogue catalogue, File work) throws IOException {
+  String originalHardware = Build.HARDWARE;
+  Catalogue.Recipe fake = catalogue.get("T6");
+  Catalogue.Recipe stock = catalogue.get("T479");
+  try {
+   for (String hardware : Arrays.asList("ranchu", "goldfish")) {
+    Build.HARDWARE = hardware;
+    check(PacketCommand.usesAvdCompatibleTcp(fake), "AVD must adapt TCP6 on " + hardware);
+    check(!PacketCommand.usesAvdCompatibleTcp(stock), "TCP479 must keep its recipe on " + hardware);
+    List<String> manual = PacketCommand.build(catalogue, "__BINARY__", work, "test-endpoint",
+        fake.id(), "avd-manual", 1080, false);
+    List<String> effective = manual.subList(manual.indexOf("--filter-tcp=1-65535") + 1, manual.size());
+    check(effective.size() == 2 && effective.get(0).equals("--payload=tls_client_hello")
+        && effective.get(1).startsWith("--lua-desync=multisplit:pos="), "Manual AVD recipe on " + hardware);
+    List<String> scan = PacketCommand.youtube(catalogue, "__BINARY__", work, "test-endpoint",
+        "avd-mixed-scan", new int[]{6, 479});
+    int next = scan.indexOf("--new");
+    check(scan.subList(scan.indexOf("--filter-mark=6") + 1, next).equals(effective),
+        "Scan and manual apply different AVD recipes on " + hardware);
+    check(scan.subList(scan.indexOf("--filter-mark=479") + 1, scan.size()).equals(stock.args),
+        "The adjacent scan strategy lost its original recipe on " + hardware);
+    check(fake.init == null || scan.stream().noneMatch(arg -> arg.equals("--lua-init="
+        + fake.init.replace("public_tls_pattern", "public_tls_pattern_T6"))), "Unused AVD TCP6 Lua Init");
+   }
+  } finally {
+   Build.HARDWARE = originalHardware;
+  }
+ }
+
  public static void main(String[] args)throws Exception{
   Path assets=Paths.get(args[0]),output=Paths.get(args[1]);System.setProperty("igareck.test.assets",assets.toString());
   byte[] raw=Files.readAllBytes(assets.resolve(Catalogue.ASSET));Catalogue catalogue=Catalogue.read(new ByteArrayInputStream(raw));
@@ -94,12 +124,11 @@ public final class CatalogueHarness {
   check(ProfileFilter.select(profiles,"ALL","hostfakesplit",favorites).size()>0,"family search");
   check(ProfileFilter.select(profiles,"ALL","no-match-xyz",favorites).isEmpty(),"empty search");
   Profiles.Profile md5=Profiles.get(new Context(),"T23");
-  check(md5.processing.equals("MD5")&&ProfileStatus.unavailable(md5).isEmpty(),"raw MD5 wrongly blocked by socket capability");
+  check(md5.processing.equals("MD5"),"raw MD5 metadata changed");
   ProfileStatus.init(new Context());Profiles.Profile n20=Profiles.get(new Context(),"T20"),n1=Profiles.get(new Context(),"T1");
   check(ProfileStatus.label(n20).isEmpty()&&ProfileStatus.label(n1).isEmpty(),"Stale experimental UI label");
   ProfileStatus.recordVpnSuccess(n20.id,n20.recipeHash,"fixture-node",1048576);check(ProfileStatus.label(n20).startsWith("Успешный VPN-замер"),"successful measurement not shown");
   String saved=Build.FINGERPRINT;Build.FINGERPRINT="different/firmware";check(!ProfileStatus.label(n20).startsWith("Успешный VPN-замер"),"firmware change reused proof");Build.FINGERPRINT=saved;
-  Build.VERSION.SDK_INT=29;check(!ProfileStatus.unavailable(n20).isEmpty(),"Android <11 enabled packet mode");Build.VERSION.SDK_INT=35;
   check(new JSONArray(ProfileStatus.summary()).length()==1,"evidence export");
   JSONArray youtubeCommands=new JSONArray();
   for(int[] batch:new int[][]{ {1,20,40,6,12},{4,7,49,68,83} }){
@@ -107,6 +136,7 @@ public final class CatalogueHarness {
    for(int n:batch)check(cmd.contains("--filter-mark="+n),"YouTube isolation mark");
    youtubeCommands.put(new JSONObject().put("numbers",new JSONArray(batch)).put("command",new JSONArray(cmd)));
   }
+  checkAvdTcp(catalogue,assets.resolve("nfqws2").toFile());
   Files.write(output,new JSONObject().put("checks",checks).put("passed",true).put("profiles",484).put("catalogue_recipes",484).put("golden",golden).put("silver",silver).put("actual_tls_guard_recipes",guards).put("youtube_commands",youtubeCommands).put("commands",commands).put("quic_commands",quicCommands).put("discord_commands",discordCommands).toString(2).getBytes(StandardCharsets.UTF_8));
   System.out.println("Catalogue checks passed: "+checks+"; commands="+commands.length()+"; profiles="+profiles.size());
  }

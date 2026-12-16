@@ -21,14 +21,24 @@ public final class LifecycleHarness {
  static void barrier()throws Exception{worker.submit(()->{}).get(5,TimeUnit.SECONDS);Handler.MAIN.submit(()->{}).get(5,TimeUnit.SECONDS);}
  static void reset()throws Exception{
   barrier();set(PacketBridge.class,"worker",null);set(PacketBridge.class,"workerDescriptor","");set(PacketBridge.class,"cached","{\"state\":\"NOT_CONNECTED\"}");
+  set(PacketBridge.class,"appContext",new Context());
   set(PacketBridge.class,"preferences",null);set(PacketBridge.class,"cleanupPending",false);set(PacketBridge.class,"pendingInstance","");set(PacketBridge.class,"pendingEpoch","");set(PacketBridge.class,"pendingWorker","");set(PacketBridge.class,"cancelRequestedFor","");set(PacketBridge.class,"launchRetryAfter",0L);set(PacketBridge.class,"stopReceipt","");
   Context.failCommits=false;PacketControl.reply=null;PacketControl.calls=0;Shizuku.target=new FakeTransport();Shizuku.available=true;Shizuku.failNext=false;Shizuku.suppressNext=false;Shizuku.connections.clear();Shizuku.binds=Shizuku.removes=Shizuku.detaches=0;
-  EmbeddedAdb.wifiDisconnected=false;
+  EmbeddedAdb.wifiDisconnected=false;EmbeddedAdb.debuggingOff=false;
   ProxyService.activeUdp=false;ProxyService.activeQuicId="Q1";ProxyService.activeDiscordId="D0";ProxyService.running=false;ProxyService.activeInstance="none";ProxyService.failure="";ProxyService.activeBackend="nfqws2";
  }
  static void test(String name,Checked body)throws Exception{reset();long t=System.nanoTime();body.run();results.put(new JSONObject().put("name",name).put("passed",true).put("elapsed_ms",(System.nanoTime()-t)/1000000));}
  static Intent start(String id){return new Intent().setAction(ProxyService.START).putExtra("profile",id).putExtra("port",1080).putExtra("ttl",2);}
  static Intent stop(){return new Intent().setAction(ProxyService.STOP);}
+ static void restartFromButton(ProxyService service,boolean wired,int startId){
+  Context caller=new Context(){
+   @Override public ComponentName startForegroundService(Intent action){
+    service.onStartCommand(action,0,startId);
+    return null;
+   }
+  };
+  ProxyService.requestRestart(caller,wired);
+ }
  static void startAndWait(ProxyService s,String id,int n)throws Exception{s.onStartCommand(start(id),0,n);barrier();check(ProxyService.running&&ProxyService.activeId.equals(id),"Expected running "+id+": "+ProxyService.snapshot());}
  static void stopAndWait(ProxyService s,int n)throws Exception{s.onStartCommand(stop(),0,n);barrier();check(!ProxyService.running&&ProxyService.failure.isEmpty(),"Stop left failure");}
  static void oldBaseline()throws Exception{
@@ -38,6 +48,89 @@ public final class LifecycleHarness {
   System.out.println(new JSONObject().put("baseline_reproduced",true).put("confirmed_cleanup_then_repeated_stop_fails",true).put("destructive_unbind_count",Shizuku.removes));
  }
  static void run()throws Exception{
+  test("Android 8 starts and stops a strategy through an activated USB worker",()->{
+   int sdk=Build.VERSION.SDK_INT;
+   Build.VERSION.SDK_INT=26;
+   ProxyService service=new ProxyService();
+   try{
+    service.onCreate();
+    PacketBridge.activateUsb();
+    Shizuku.available=false;
+    EmbeddedAdb.wifiDisconnected=true;
+    check(PacketBridge.permitted(),"USB worker was blocked on Android 8");
+    startAndWait(service,"T20",1);
+    stopAndWait(service,2);
+   }finally{
+    service.onDestroy();barrier();Build.VERSION.SDK_INT=sdk;
+   }
+  });
+  test("Module Stop cancels the running strategy, waits for cleanup and releases the worker",()->{
+   Context context=new Context();PacketBridge.init(context);
+   ProxyService service=new ProxyService();service.onCreate();
+   try{
+    startAndWait(service,"T20",1);
+    FakeTransport target=Shizuku.target;
+    target.tapClean=false;
+    UsbModeChange.prefs(context).edit().putLong("original",4).commit();
+    Intent release=new Intent().setAction(ProxyService.RELEASE_MODULE);
+    service.onStartCommand(release,0,2);barrier();
+    check(ProxyService.isReleasingModule()&&!ProxyService.hasRunRequest(),"Release retained the strategy request");
+    check(target.isBinderAlive()&&PacketBridge.hasPendingCleanup(),"Release closed the module before cleanup confirmation");
+    service.onStartCommand(release,0,3);
+    service.onStartCommand(start("T30"),0,4);barrier();
+    check(target.starts==1,"Another strategy started during module shutdown");
+    check(target.usbReturns==0&&UsbModeChange.savedProfile(context)==4,"Module Stop returned USB before cleanup");
+    target.tapClean=true;
+    await(()->!PacketBridge.hasActiveWorker());barrier();
+    check(!target.isBinderAlive()&&!target.nativeAlive&&!PacketBridge.hasPendingCleanup(),
+        "Release left the worker or strategy resources active");
+    check(!ProxyService.running&&"Остановлен".equals(ProxyService.state),"Strategy state was not cleared");
+    check(target.usbReturns==1&&UsbModeChange.savedProfile(context)<0,"Module Stop did not return and confirm USB");
+    check(context.getSharedPreferences("packet_resource_ownership",0).getString("worker","").isEmpty(),
+        "Release left the old worker registered");
+   }finally{service.onDestroy();barrier();}
+   Shizuku.target=new FakeTransport();
+   PacketBridge.activate();
+   check(PacketBridge.hasActiveWorker()&&!Shizuku.target.nativeAlive,"Manual reactivation resumed the stopped strategy");
+  });
+  for(boolean wired:new boolean[]{false,true}){
+   test("Restart "+(wired?"over USB":"over Wi-Fi")+" replaces the module and stops the strategy",()->{
+    Context context=new Context();PacketBridge.init(context);
+    ProxyService service=new ProxyService();service.onCreate();
+    try{
+     startAndWait(service,"T20",1);
+     FakeTransport previous=Shizuku.target;
+     FakeTransport replacement=new FakeTransport();Shizuku.target=replacement;
+     EmbeddedAdb.wifiDisconnected=wired;
+     UsbModeChange.prefs(context).edit().putLong("original",4).commit();
+     restartFromButton(service,wired,2);barrier();
+     check(previous.usbReturns==0&&UsbModeChange.savedProfile(context)==4,
+         "Restart returned USB or discarded the original profile");
+     check(!previous.isBinderAlive()&&!previous.nativeAlive&&!PacketBridge.hasPendingCleanup(),
+         "Restart left the old worker or strategy resources active");
+     check(PacketBridge.hasActiveWorker()&&Shizuku.binds==2&&replacement.starts==0,
+         "Restart did not keep exactly one new idle worker");
+     check(EmbeddedAdb.lastConfiguredUsb&&EmbeddedAdb.lastUserRequested&&EmbeddedAdb.lastWired==wired,
+         "Restart did not request USB preflight on the selected transport");
+     check(!ProxyService.running&&!ProxyService.hasRunRequest(),"Restart resumed the old strategy");
+    }finally{service.onDestroy();barrier();}
+   });
+  }
+  test("Restart after worker loss uses one new module to verify the saved cleanup",()->{
+   Context context=new Context();PacketBridge.init(context);
+   ProxyService service=new ProxyService();service.onCreate();
+   try{
+    startAndWait(service,"T20",1);
+    Shizuku.target.die();
+    EmbeddedAdb.debuggingOff=true;
+    FakeTransport replacement=new FakeTransport();replacement.recoverable=true;Shizuku.target=replacement;
+    restartFromButton(service,false,2);barrier();
+    check(PacketBridge.hasActiveWorker()&&Shizuku.binds==2&&EmbeddedAdb.lastConfiguredUsb,
+        "Restart did not use exactly one authorized replacement after losing the old channel");
+    check(replacement.recoveries==1&&!PacketBridge.hasPendingCleanup()&&replacement.starts==0,
+        "Restart missed the old cleanup or resumed the old strategy");
+   }finally{service.onDestroy();barrier();}
+  });
   test("saved pairing without Wi-Fi keeps activation required after foreground teardown",()->{
    Context context=new Context();PacketBridge.init(context);
    ProxyService service=new ProxyService();service.onCreate();EmbeddedAdb.wifiDisconnected=true;

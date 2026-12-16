@@ -23,7 +23,7 @@
     "sha256": "8d92b3996e6fbaa024e879914604f672ab8da7a4ddd106c114e876a234eb508b",
     "upstream": "https://github.com/igareck/anti-dpi-for-russia"
   },
-  "min_sdk": 30,
+  "min_sdk": 26,
   "name": "Igareck AntiDPI Android",
   "native_libraries_sha256": {
     "lib/arm64-v8a/libconscrypt_jni.so": "fd5a080ced130e2c2e7982cb9c82b5601fc84df61f41129dd0d3ecdbf2c96155",
@@ -40,7 +40,7 @@
     "analytics": false,
     "bind": "127.0.0.1",
     "default_port": 1080,
-    "packet_backend_min_sdk": 30,
+    "packet_backend_min_sdk": 26,
     "packet_intercepted_tcp_ports": "1-65535",
     "packet_intercepted_udp_ports": "1-65535",
     "packet_ipv6": false,
@@ -57,6 +57,6 @@
   "project_url": "https://github.com/igareck/anti-dpi-for-russia",
   "target_sdk": 35,
   "usb_content_authority": "com.igareck.antidpi.usb",
-  "version": "1.1",
-  "version_code": 59
+  "version": "2.0",
+  "version_code": 92
 }

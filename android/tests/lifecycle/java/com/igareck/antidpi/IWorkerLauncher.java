@@ -19,6 +19,7 @@ public interface IWorkerLauncher {
         case "uid":return "2000";
         case "shutdown":t.die();return "{}";
         case "status":return t.status();
+        case "restore_usb":return Long.toString(t.restoreUsbProfile(a.getLong("profile")));
         case "logs":return t.drainLogs();
         case "metrics":return t.snapshotMetrics();
         case "stop":return t.stopProxy(a.getString("instance"));

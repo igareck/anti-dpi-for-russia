@@ -6,7 +6,7 @@ import sys
 import zipfile
 
 
-def elf_load_alignment(data, name):
+def elf_load_alignment(data, name, page_size=16384):
     if data[:4] != b"\x7fELF" or data[4] not in (1, 2) or data[5] not in (1, 2):
         raise ValueError("Invalid native ELF: " + name)
     order = "<" if data[5] == 1 else ">"
@@ -30,8 +30,8 @@ def elf_load_alignment(data, name):
         alignment = struct.unpack_from(order + width, data, start + alignment_at)[0]
         offset = struct.unpack_from(order + width, data, start + offset_at)[0]
         address = struct.unpack_from(order + width, data, start + address_at)[0]
-        if alignment < 16384 or alignment & (alignment - 1) or (address - offset) % alignment:
-            raise ValueError("Native ELF is not 16 KiB page compatible: " + name)
+        if alignment < page_size or alignment & (alignment - 1) or (address - offset) % alignment:
+            raise ValueError(f"Native ELF does not satisfy {page_size}-byte alignment: {name}")
         alignments.append(alignment)
     if not alignments:
         raise ValueError("Native ELF has no LOAD segments: " + name)
@@ -57,11 +57,14 @@ def check(path):
             raise ValueError("resources.arsc must be aligned to a 4-byte boundary")
         expected = {"lib/" + abi + "/" + library
                     for abi in ("arm64-v8a", "armeabi-v7a", "x86_64")
-                    for library in ("libnfqws2.so", "libspake2.so", "libconscrypt_jni.so")}
+                    for library in ("libnfqws2.so", "libspake2.so", "libconscrypt_jni.so", "libnfqws2_root.so")}
         libraries = {name for name in apk.namelist() if name.startswith("lib/") and name.endswith(".so")}
         if libraries != expected:
             raise ValueError("Unexpected native ABI/library set: " + repr(libraries ^ expected))
-        elf = {name: elf_load_alignment(apk.read(name), name) for name in sorted(libraries)}
+        # Only upstream's ARM32 and x86-64 root executables use 4 KiB alignment.
+        root_4k = {"lib/armeabi-v7a/libnfqws2_root.so", "lib/x86_64/libnfqws2_root.so"}
+        elf = {name: elf_load_alignment(apk.read(name), name,
+                 4096 if name in root_4k else 16384) for name in sorted(libraries)}
         return {"apk": str(path), "zip_crc": "OK", "resources_compression": "STORED",
                 "resources_offset": data_offset, "resources_alignment": 4,
                 "native_elf_load_alignment": elf}

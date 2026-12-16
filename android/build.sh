@@ -16,7 +16,7 @@ export PATH="$IGARECK_JAVA_HOME/bin:$PATH"
 OUT="$PROJECT_ROOT/build"
 mkdir -p "$OUT/obj" "$OUT/stage/lib" "$PROJECT_ROOT/dist"
 # Rebuilding must not retain orphaned Java/generated classes from a prior version.
-rm -rf -- "$OUT/classes" "$OUT/dex" "$OUT/generated"
+rm -rf -- "$OUT/classes" "$OUT/dex" "$OUT/generated" "$OUT/root-assets"
 mkdir -p "$OUT/classes" "$OUT/dex" "$OUT/generated"
 rm -rf -- "$OUT/stage/lib"
 mkdir -p "$OUT/stage/lib"
@@ -28,6 +28,7 @@ else
 python3 "$PROJECT_ROOT/tools/build_nfqws2.py" --ndk "$IGARECK_NDK" --output "$OUT"
 python3 "$PROJECT_ROOT/tools/build_spake2.py" --ndk "$IGARECK_NDK" --output "$OUT"
 fi
+python3 "$PROJECT_ROOT/tools/prepare_root_assets.py" --output "$OUT"
 PACKET_DEPS_CLASSPATH=$(find "$OUT/deps" -name '*.jar' -printf '%p:' | sed 's/:$//')
 for INTERFACE in ITransportService; do
 "$IGARECK_BUILD_TOOLS/aidl" -p"$(dirname "$IGARECK_ANDROID_JAR")/framework.aidl" \
@@ -37,16 +38,16 @@ done
 "$IGARECK_BUILD_TOOLS/aapt2" compile --dir "$PROJECT_ROOT/app/src/main/res" -o "$OUT/resources.zip"
 "$IGARECK_BUILD_TOOLS/aapt2" link -o "$OUT/resources.apk" -I "$IGARECK_ANDROID_JAR" \
     --manifest "$PROJECT_ROOT/app/src/main/AndroidManifest.xml" --java "$OUT/generated" \
-    -A "$PROJECT_ROOT/app/src/main/assets" "$OUT/resources.zip"
+    -A "$OUT/root-assets" "$OUT/resources.zip"
 find "$PROJECT_ROOT/app/src/main/java" "$PROJECT_ROOT/vendor/libadb-android/libadb/src/main/java" "$OUT/generated" -name '*.java' -print > "$OUT/java-sources.list"
 "$IGARECK_JAVA_HOME/bin/javac" -encoding UTF-8 -source 8 -target 8 -bootclasspath "$IGARECK_ANDROID_JAR:$IGARECK_BUILD_TOOLS/core-lambda-stubs.jar" \
     -classpath "$PACKET_DEPS_CLASSPATH" -g:none -Xlint:deprecation -d "$OUT/classes" @"$OUT/java-sources.list"
 "$IGARECK_JAVA_HOME/bin/jar" --create --file "$OUT/classes.jar" -C "$OUT/classes" .
 DEPS=("$OUT"/deps/*.jar)
-"$IGARECK_BUILD_TOOLS/d8" --release --min-api 30 --lib "$IGARECK_ANDROID_JAR" --output "$OUT/dex" "$OUT/classes.jar" "${DEPS[@]}"
+"$IGARECK_BUILD_TOOLS/d8" --release --min-api 26 --lib "$IGARECK_ANDROID_JAR" --output "$OUT/dex" "$OUT/classes.jar" "${DEPS[@]}"
 python3 "$PROJECT_ROOT/tools/assemble_apk.py" "$OUT"
 "$IGARECK_BUILD_TOOLS/zipalign" -f -P 16 4 "$OUT/unsigned.apk" "$OUT/aligned.apk"
-APK="$PROJECT_ROOT/dist/Igareck_AntiDPI_v1.1_Android_11+_Universal.apk"
+APK="$PROJECT_ROOT/dist/Igareck_AntiDPI_v2.0_Android_8+_Universal.apk"
 if [[ "${IGARECK_UNSIGNED_ONLY:-0}" == 1 ]]; then
 APK="${APK%.apk}.unsigned.apk"
 cp -- "$OUT/aligned.apk" "$APK"

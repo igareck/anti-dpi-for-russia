@@ -13,7 +13,7 @@ import javax.net.ssl.*;
 import org.json.*;
 
 /** Android port of Linux youtube_probe.py, pinned in RESEARCH_SOURCES.json.
- * Fresh SOCKS/TAP connections replace Linux source-port/firewall isolation.
+ * Uses a fresh HTTPS connection for each attempt, through SOCKS/TAP or Root.
  * System certificate trust and HTTPS hostname verification are always enabled. */
 public final class YoutubeProbe {
     static final int MINIMUM_BYTES=100*1024,SAMPLE_LIMIT=1048576;
@@ -27,6 +27,9 @@ public final class YoutubeProbe {
     });
     interface Lookup {
         byte[] resolve(String host, Cancellation cancel, long deadline) throws IOException;
+    }
+    interface DirectSocket {
+        Socket open() throws IOException;
     }
     private static final Pattern CAPTCHA=Pattern.compile("<(?:form|div)[^>]*(?:id|class)\\s*=\\s*['\" ][^>]*\\b(?:g-recaptcha|captcha-form)\\b|<form[^>]*action\\s*=\\s*['\"][^'\"]*(?:/sorry/|consent\\.google\\.)",Pattern.CASE_INSENSITIVE|Pattern.DOTALL);
     public static final class Cancellation {
@@ -68,11 +71,14 @@ public final class YoutubeProbe {
         public int bytes,http;
         public String reason="NOT_STARTED",error="",url="https://www.youtube.com/",mode="",tls="",contentType="",encoding="";
         public long milliseconds;
+        String backend = "android-ssl-socks-tap";
+        JSONObject queueEvidence;
         public final List<Result> modes=new ArrayList<>();
         public JSONObject json()throws JSONException{
             JSONObject o=new JSONObject().put("pass",pass).put("technical",technical).put("bytes",bytes).put("http",http).put("reason",reason).put("error",error)
-                .put("url",url).put("mode",mode).put("tls",tls).put("content_type",contentType).put("content_encoding",encoding).put("seconds",milliseconds/1000.0).put("backend","android-ssl-socks-tap");
+                .put("url",url).put("mode",mode).put("tls",tls).put("content_type",contentType).put("content_encoding",encoding).put("seconds",milliseconds/1000.0).put("backend",backend);
             if(originReachable)o.put("origin_reachable",true);
+            if(queueEvidence!=null)o.put("nfqueue",queueEvidence);
             JSONArray a=new JSONArray();for(Result r:modes)a.put(r.json());if(!modes.isEmpty())o.put("modes",a);return o;
         }
     }
@@ -80,26 +86,34 @@ public final class YoutubeProbe {
         return probe(port,cancel,25000,target.probeUrl(),(SSLSocketFactory)SSLSocketFactory.getDefault(),target,dns::resolve);
     }
     static Result probe(int port,Cancellation cancel,int timeout,String url,SSLSocketFactory factory,WebTarget target,Lookup dns){
+        return probe(port,cancel,timeout,url,factory,target,dns,null);
+    }
+    static Result probeDirect(Cancellation cancel,WebTarget target,ScanDoh dns,DirectSocket direct){
+        return probe(0,cancel,25000,target.probeUrl(),(SSLSocketFactory)SSLSocketFactory.getDefault(),target,dns::resolve,direct);
+    }
+    static Result probe(int port,Cancellation cancel,int timeout,String url,SSLSocketFactory factory,WebTarget target,Lookup dns,DirectSocket direct){
         long started=System.nanoTime(),deadline=started+TimeUnit.MILLISECONDS.toNanos(timeout);
         List<Result> attempts=new ArrayList<>();
         boolean origin=target.testsOrigin();
         for(String mode:new String[]{"AUTO","TLS1.2"}){
             if(cancel.stopped()||deadline-System.nanoTime()<100000000L)break;
             long until=mode.equals("AUTO")?Math.min(deadline,started+TimeUnit.MILLISECONDS.toNanos(Math.min(12000,(int)(timeout*.55)))):deadline;
-            Result r=mode(port,cancel,mode,until,url,factory,target,dns,origin);attempts.add(r);
+            Result r=mode(port,cancel,mode,until,url,factory,target,dns,origin,direct);attempts.add(r);
             if(r.pass||r.technical||Arrays.asList("DNS_ERROR","CERTIFICATE_VERIFY_FAILED","HTTP_STATUS","CAPTCHA_OR_CONSENT","UNEXPECTED_FINAL_DOMAIN","UNEXPECTED_PROBE_URL").contains(r.reason))break;
         }
         Result best=attempts.isEmpty()?new Result():attempts.get(0);
         for(Result r:attempts)if(r.pass||r.bytes>best.bytes||(origin&&best.http==0&&r.http!=0)){best=r;if(r.pass)break;}
         if(cancel.stopped()){best.pass=false;best.reason="CANCELLED";}
         Result answer=new Result();answer.pass=best.pass;answer.technical=best.technical;answer.bytes=best.bytes;answer.http=best.http;answer.reason=best.reason;answer.error=best.error;
+        if(direct!=null)answer.backend="android-ssl-root";
         answer.url=best.url;answer.mode=best.mode;answer.tls=best.tls;answer.contentType=best.contentType;answer.encoding=best.encoding;answer.modes.addAll(attempts);
         answer.originReachable=best.originReachable&&!cancel.stopped();
         answer.milliseconds=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started);return answer;
     }
     static boolean allowed(URI u){return WebTarget.YOUTUBE.allows(u);}
-    private static Result mode(int port,Cancellation cancel,String mode,long deadline,String address,SSLSocketFactory factory,WebTarget target,Lookup dns,boolean origin){
+    private static Result mode(int port,Cancellation cancel,String mode,long deadline,String address,SSLSocketFactory factory,WebTarget target,Lookup dns,boolean origin,DirectSocket direct){
         Result r=new Result();r.mode=origin?mode+"/ORIGIN":mode;
+        if(direct!=null)r.backend="android-ssl-root";
         for(int redirect=0;redirect<4;redirect++){
             Socket raw=null;SSLSocket tls=null;ScheduledFuture<?> timer=null;
             try{
@@ -108,10 +122,22 @@ public final class YoutubeProbe {
                 if(origin&&!target.probeUrl().equals(address)){r.reason="UNEXPECTED_PROBE_URL";return r;}
                 String host=u.getHost();int remote=u.getPort()<0?443:u.getPort();
                 byte[] ipv4=dns.resolve(host,cancel,deadline);
-                raw=new Socket();cancel.attach(raw);final Socket owned=raw;
+                try{
+                    raw=direct==null?new Socket():direct.open();
+                }catch(IOException e){
+                    if(cancel.stopped())r.reason="CANCELLED";
+                    else{r.reason="ROOT_NETWORK_UNAVAILABLE";r.error=e.getMessage();r.technical=true;}
+                    return r;
+                }
+                cancel.attach(raw);final Socket owned=raw;
                 timer=CLOCK.schedule(()->close(owned),Math.max(1,deadline-System.nanoTime()),TimeUnit.NANOSECONDS);
-                raw.connect(new InetSocketAddress("127.0.0.1",port),Math.min(5000,left(deadline)));raw.setSoTimeout(left(deadline));raw.setTcpNoDelay(true);
-                socks(raw,ipv4,remote);
+                if(direct!=null){
+                    raw.connect(new InetSocketAddress(InetAddress.getByAddress(ipv4),remote),Math.min(5000,left(deadline)));
+                }else{
+                    raw.connect(new InetSocketAddress("127.0.0.1",port),Math.min(5000,left(deadline)));
+                }
+                raw.setSoTimeout(left(deadline));raw.setTcpNoDelay(true);
+                if(direct==null)socks(raw,ipv4,remote);
                 tls=httpsSocket(raw,host,remote,factory);tls.setSoTimeout(left(deadline));
                 if(mode.equals("TLS1.2"))tls.setEnabledProtocols(new String[]{"TLSv1.2"});
                 tls.startHandshake();r.tls=tls.getSession().getProtocol();cancel.check();
@@ -209,7 +235,7 @@ public final class YoutubeProbe {
         SSLParameters params=tls.getSSLParameters();
         params.setEndpointIdentificationAlgorithm("HTTPS");
         params.setServerNames(Collections.singletonList(new SNIHostName(host)));
-        params.setApplicationProtocols(new String[]{"http/1.1"});
+        if (android.os.Build.VERSION.SDK_INT >= 29) params.setApplicationProtocols(new String[]{"http/1.1"});
         tls.setSSLParameters(params);
         return tls;
     }

@@ -26,12 +26,23 @@ echo.
 echo В Igareck откройте «Сетевой модуль» ^> «Активация через USB (если нет Wi-Fi, при наличии ПК)» ^> «Запуск через USB».
 echo Дождитесь статуса «Ожидается USB-команда» и нажмите любую клавишу здесь.
 pause >nul
+set "IGARECK_USB_RETRY="
+"%IGARECK_USB_ADB%" -d shell content call --uri content://com.igareck.antidpi.usb --method usb_mode_retry 2>nul | findstr /L /C:"retry_usb_mode=true" >nul
+if not errorlevel 1 set "IGARECK_USB_RETRY=1"
+if defined IGARECK_USB_RETRY (
+ for /L %%R in (1,1,7) do (
+  "%IGARECK_USB_ADB%" -d shell "content read --uri content://com.igareck.antidpi.usb/start | sh"
+  if not errorlevel 1 goto usb_started
+  timeout /t 2 /nobreak >nul
+ )
+)
 "%IGARECK_USB_ADB%" -d shell "content read --uri content://com.igareck.antidpi.usb/start | sh"
 if errorlevel 1 (
  echo Запуск прервался. Проверьте USB-подключение и снова откройте ожидание USB-команды.
  pause
  exit /b 3
 )
+:usb_started
 echo Подтверждение запуска на планшете — «Сетевой модуль активен».
 pause
 exit /b 0

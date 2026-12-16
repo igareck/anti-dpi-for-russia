@@ -17,6 +17,16 @@ public final class UsbActivationProvider extends ContentProvider {
    new Thread(()->{try(OutputStream out=new ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])){out.write(script.getBytes(StandardCharsets.UTF_8));}catch(IOException ignored){}},"adb-usb-script").start();return pipe[0];
   }catch(Exception e){throw new FileNotFoundException("Сначала нажми «Запуск через USB» в Igareck; одноразовая команда действует во время ожидания.");}
  }
+ @Override public Bundle call(String method,String action,Bundle data){
+  if(Binder.getCallingUid()!=2000)throw new SecurityException("USB operations require shell UID 2000");
+  if("usb_mode_retry".equals(method)){
+   Bundle result=new Bundle();
+   result.putBoolean("retry_usb_mode",EmbeddedAdb.usbModeUsesWiredReconnect());
+   return result;
+  }
+  if(!UsbModeChange.PROVIDER_METHOD.equals(method)||data==null)throw new SecurityException("Unexpected USB mode request");
+  return EmbeddedAdb.usbModeCall(action,data);
+ }
  @Override public String getType(Uri uri){return "text/x-shellscript";}
  @Override public Cursor query(Uri uri,String[] projection,String selection,String[] args,String order){throw new UnsupportedOperationException();}
  @Override public Uri insert(Uri uri,ContentValues values){throw new UnsupportedOperationException();}

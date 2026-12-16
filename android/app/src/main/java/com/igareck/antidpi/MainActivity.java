@@ -21,7 +21,6 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
-    private static final int ACTIVATION = 41;
     private static final String[] GROUP_KEYS = {"GOLDEN","SILVER","FAVORITES","ALL"};
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ScreenUi ui = new ScreenUi(this);
@@ -30,9 +29,9 @@ public final class MainActivity extends Activity {
     private DashboardView dashboard;
     private SharedPreferences prefs;
     private Profiles.Profile selected;
-    private String selectedId, port, query, quic, discord;
+    private String selectedId, query, quic, discord;
     private int group;
-    private boolean pendingStart, udp, discordEnabled;
+    private boolean udp, discordEnabled;
     private long startRequestedAt = -2000;
     private String lastUiState = "";
     private final Runnable refresh = new Runnable() {
@@ -55,9 +54,7 @@ public final class MainActivity extends Activity {
         }
         prefs = ScreenUi.preferences(this);
         loadSelection();
-        port = saved == null ? prefs.getString("port", "1080") : saved.getString("port", "1080");
         query = saved == null ? "" : saved.getString("search", "");
-        pendingStart = saved != null && saved.getBoolean("pending_start");
         udp = prefs.getBoolean("udp_enabled", false);
         discordEnabled = ProxyOptions.discordEnabled(udp, prefs.getBoolean("discord_enabled", false));
         quic = prefs.getString("quic_profile", "Q1");
@@ -87,10 +84,10 @@ public final class MainActivity extends Activity {
 
     private void loadSelection() {
         ProxyOptions.migrate(prefs);
-        selectedId = TcpIds.canonical(prefs.getString("profile", "T20"));
+        selectedId = TcpIds.canonical(prefs.getString("profile", "T1"));
         Set<String> valid = new HashSet<>();
         for (Profiles.Profile profile : choices) valid.add(profile.id);
-        if (!valid.contains(selectedId)) selectedId = "T20";
+        if (!valid.contains(selectedId)) selectedId = "T1";
         for (String old : prefs.getStringSet("favorites", Collections.emptySet())) {
             String id = TcpIds.canonical(old);
             if (valid.contains(id)) favorites.add(id);
@@ -110,7 +107,10 @@ public final class MainActivity extends Activity {
         try {
             JSONObject message = new JSONObject(data);
             switch (message.optString("action")) {
-                case "ready": show(true); return;
+                case "ready":
+                    if (dashboard != null) dashboard.pageReady();
+                    show(true);
+                    return;
                 case "dropdown":
                     if (dashboard != null) dashboard.dropdownChanged(message.optBoolean("open"));
                     return;
@@ -120,14 +120,16 @@ public final class MainActivity extends Activity {
                 case "websites": open(WebsiteActivity.class); return;
                 case "instructions": open(InstructionsActivity.class); return;
                 case "logs": open(LogsActivity.class); return;
-                case "module": openActivation(false); return;
+                case "root-mode": openRootMode(); return;
+                case "module": openActivation(); return;
                 case "start":
                     dashboard.pressFeedback();
-                    startProxy();
+                    if (ModeSelection.rootSelected(this)) startRoot();
+                    else startProxy();
                     break;
                 case "stop":
                     if (canStop()) dashboard.pressFeedback();
-                    stopProxy();
+                    stopSelected();
                     break;
                 case "favorite":
                     if (selected != null) {
@@ -157,9 +159,6 @@ public final class MainActivity extends Activity {
     private boolean edit(JSONObject message) {
         String value = message.optString("value");
         switch (message.optString("field")) {
-            case "port":
-                if (value.length() <= 5) port = value;
-                break;
             case "search":
                 if (value.length() <= 200) {
                     query = value;
@@ -178,9 +177,13 @@ public final class MainActivity extends Activity {
                 break;
             case "profiles":
                 for (Profiles.Profile profile : visible) {
-                    if (profile.id.equals(value) && ProfileStatus.unavailable(profile).isEmpty()) {
+                    if (profile.id.equals(value)) {
                         select(profile);
-                        AppLog.line("SELECT", "Selected profile=" + selectedId + "; active=" + ProxyService.activeId);
+                        RootPacketService.Status root = RootPacketService.status();
+                        String applied = ModeSelection.rootSelected(this)
+                                ? (root.phase == RootPacketService.RUNNING ? root.recipe.id() : "-")
+                                : ProxyService.activeId;
+                        AppLog.line("SELECT", "Selected profile=" + selectedId + "; active=" + applied);
                         break;
                     }
                 }
@@ -222,7 +225,6 @@ public final class MainActivity extends Activity {
         selected = null;
         Profiles.Profile fallback = null;
         for (Profiles.Profile profile : visible) {
-            if (!ProfileStatus.unavailable(profile).isEmpty()) continue;
             if (profile.id.equals(selectedId)) {
                 select(profile);
                 return;
@@ -243,10 +245,8 @@ public final class MainActivity extends Activity {
     private JSONArray profileOptions() throws JSONException {
         JSONArray options = new JSONArray();
         for (Profiles.Profile profile : visible) {
-            String blocked = ProfileStatus.unavailable(profile);
             String title = TcpIds.display(profile.id) + " · " + strategyText(profile.title);
-            options.put(option(profile.id, blocked.isEmpty() ? title : title + " · " + ui.en(blocked))
-                .put("disabled", !blocked.isEmpty()));
+            options.put(option(profile.id, title));
         }
         return options;
     }
@@ -267,6 +267,9 @@ public final class MainActivity extends Activity {
     private void show(boolean includeOptions) {
         if (dashboard == null) return;
         try {
+            boolean rootMode = ModeSelection.rootSelected(this);
+            RootPacketService.Status root = RootPacketService.status();
+            String rootStatus = RootActivity.phase(this, root);
             String current = ProxyService.state;
             String hint = ProxyService.failure == null ? "" : ProxyService.failure;
             boolean moduleActive = PacketBridge.hasActiveWorker();
@@ -274,27 +277,52 @@ public final class MainActivity extends Activity {
                 current = "Остановлен";
                 hint = "";
             }
-            boolean active = "Работает".equals(current);
-            boolean starting = launching(current);
+            boolean active = rootMode ? root.phase == RootPacketService.RUNNING : "Работает".equals(current);
+            boolean starting = rootMode ? root.phase == RootPacketService.CHECKING
+                    || root.phase == RootPacketService.ACTIVATING
+                    || root.phase == RootPacketService.APPLYING : launching(current);
+            boolean stopped = rootMode ? root.phase == RootPacketService.IDLE : "Остановлен".equals(current);
+            boolean failed = rootMode ? root.phase == RootPacketService.ERROR : "Ошибка".equals(current);
+            boolean activationRequired = rootMode ? root.phase == RootPacketService.ROOT_REQUIRED
+                    : ProxyService.ACTIVATION_REQUIRED.equals(current);
             boolean busy = TcpStrategyScan.busy() || LogsActivity.isTesting();
             String appearance = active ? "running" : starting ? "starting" :
-                "Остановлен".equals(current) ? "stopped" : "Ошибка".equals(current) ? "error" :
-                ProxyService.ACTIVATION_REQUIRED.equals(current) ? "activation-required" : "transition";
-            String state = ui.en(current);
-            if (active) state += " • " + ProxyOptions.appliedLabel(ProxyService.activeId, ProxyService.activeUdp,
-                ProxyService.activeQuicId, ProxyService.activeDiscordId).replace(" · ", " • ") + " • 127.0.0.1:" + ProxyService.activePort;
-            if (hint.isEmpty() && active && selected != null && selectionChanged()) {
+                stopped ? "stopped" : failed ? "error" :
+                activationRequired ? "activation-required" : "transition";
+            String state;
+            boolean changed;
+            if (rootMode) {
+                hint = failed || activationRequired ? RootActivity.statusHint(this, root.error) : "";
+                if (active) state = ui.en("Работает") + " • " + root.appliedLabel().replace(" · ", " • ");
+                else if (stopped) state = ui.en("Остановлен");
+                else if (failed) state = ui.en("Ошибка");
+                else state = rootStatus;
+                changed = selected != null && root.recipe != null && (!selected.id.equals(root.recipe.id())
+                        || !(udp ? quic : "OFF").equals(root.quic)
+                        || !(discordEnabled ? discord : "D0").equals(root.discord));
+            } else {
+                state = ui.en(current);
+                if (active) state += " • " + ProxyOptions.appliedLabel(ProxyService.activeId, ProxyService.activeUdp,
+                    ProxyService.activeQuicId, ProxyService.activeDiscordId).replace(" · ", " • ") + " • 127.0.0.1:" + ProxyService.activePort;
+                changed = selected != null && selectionChanged();
+            }
+            if (hint.isEmpty() && active && changed) {
                 hint = "Выбор изменён. Нажмите «Применить».";
             }
+            boolean canApply = rootMode ? RootPacketService.canApply()
+                    : !starting && !"Останавливается".equals(current);
             JSONObject payload = new JSONObject()
-                .put("english", UiLanguage.english(this)).put("dark", ui.isDark()).put("port", port).put("query", query)
+                .put("english", UiLanguage.english(this)).put("dark", ui.isDark()).put("query", query)
                 .put("group", Integer.toString(group)).put("profile", selected == null ? "" : selected.id)
                 .put("profileAvailable", selected != null).put("favorite", selected != null && favorites.contains(selected.id))
                 .put("description", selected == null ? ui.en("Нет совпадений. Измените группу или поиск.") : strategyText(selected.description))
                 .put("udp", udp).put("quic", quic).put("discord", discord).put("discordEnabled", discordEnabled)
                 .put("status", appearance).put("statusText", state).put("hint", ui.en(hint))
-                .put("module", moduleActive).put("moduleStatus", ui.en(EmbeddedAdb.status()))
-                .put("canStart", selected != null && !busy && !starting && !"Останавливается".equals(current)
+                .put("modeText", ui.t(rootMode ? "Root режим" : "Обычный режим", rootMode ? "Root mode" : "Regular mode"))
+                .put("rootMode", rootMode).put("rootActive", ModeSelection.rootActivated())
+                .put("rootStatus", rootStatus)
+                .put("module", !rootMode && moduleActive).put("moduleStatus", ui.en(EmbeddedAdb.status()))
+                .put("canStart", selected != null && !busy && canApply
                     && SystemClock.elapsedRealtime() - startRequestedAt > 400)
                 .put("canStop", canStop());
             String uiState = payload.toString();
@@ -310,6 +338,7 @@ public final class MainActivity extends Activity {
     }
 
     private boolean canStop() {
+        if (ModeSelection.rootSelected(this)) return RootPacketService.canStop();
         return !TcpStrategyScan.busy() && (PacketBridge.hasPendingCleanup() || ProxyService.hasRunRequest()
             || ProxyService.running || launching(ProxyService.state) || "Ошибка".equals(ProxyService.state));
     }
@@ -320,7 +349,7 @@ public final class MainActivity extends Activity {
 
     private boolean selectionChanged() {
         return !selected.id.equals(ProxyService.activeId)
-            || !Integer.toString(ProxyService.activePort).equals(port.trim())
+            || !Integer.toString(ProxyService.activePort).equals(prefs.getString("port", "1080"))
             || udp != ProxyService.activeUdp
             || (udp && !quic.equals(ProxyService.activeQuicId))
             || !(discordEnabled ? discord : "D0").equals(ProxyService.activeDiscordId);
@@ -330,28 +359,105 @@ public final class MainActivity extends Activity {
         startActivity(new Intent(this, activity));
     }
 
-    private void openActivation(boolean launch) {
-        pendingStart = launch;
-        startActivityForResult(new Intent(this, ActivationActivity.class), ACTIVATION);
+    private void openActivation() {
+        if (!ModeSelection.chooseOrdinary(this)) {
+            modeWarning(ModeSelection.STOP_ROOT, ModeSelection.STOP_ROOT_EN);
+            return;
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) openLegacyUsbHelp();
+        else open(ActivationActivity.class);
+    }
+
+    private void openLegacyUsbHelp() {
+        String confirmation = "legacy_usb_launch_notice_seen";
+        if (prefs.getBoolean(confirmation, false)) {
+            open(UsbActivationActivity.class);
+            return;
+        }
+        String version = Build.VERSION.RELEASE;
+        String message = ui.t(
+                "Ваша версия Android " + version + " ниже требуемой 11+ и не содержит Wi-Fi-отладку. "
+                        + "Активация Сетевого Модуля возможна только через USB и терминал на ПК. Открыть запуск через USB?",
+                "Your Android version " + version + " is below the required Android 11 and does not include wireless debugging. "
+                        + "The network module can only be activated over USB using a terminal on a PC. Open USB activation?");
+        new AlertDialog.Builder(this).setMessage(message)
+                .setNegativeButton(ui.t("Нет", "No"), null)
+                .setPositiveButton(ui.t("Да", "Yes"), (dialog, which) -> {
+                    prefs.edit().putBoolean(confirmation, true).apply();
+                    open(UsbActivationActivity.class);
+                }).show();
+    }
+
+    private void openRootMode() {
+        if (ModeSelection.ordinaryInUse(RootPacketService::ordinaryActive)) {
+            modeWarning(ModeSelection.STOP_ORDINARY, ModeSelection.STOP_ORDINARY_EN);
+            return;
+        }
+        String confirmation = "root_missing_notice_seen";
+        if (!prefs.getBoolean(confirmation, false) && !ModeSelection.rootActivated()
+                && !RootPacketService.busy() && RootAccess.notDetected(this)) {
+            new AlertDialog.Builder(this).setMessage(ui.t(
+                    "На устройстве отсутствует Root доступ! Что это такое и как его настроить — смотрите раздел «Инструкции». "
+                            + "Пока Root не настроен, Root режим работать не будет.",
+                    "This device has no root access. See Instructions to learn what root access is and how to set it up. "
+                            + "Root mode will be available after root access is set up."))
+                    .setPositiveButton(ui.t("Я понимаю", "I understand"), (dialog, which) -> {
+                        prefs.edit().putBoolean(confirmation, true).apply();
+                        openRootMode();
+                    }).show();
+            return;
+        }
+        open(RootActivity.class);
+    }
+
+    private void modeWarning(String ru, String en) {
+        new AlertDialog.Builder(this).setMessage(ui.t(ru, en))
+                .setPositiveButton(ui.en("Закрыть"), (dialog, which) -> dialog.dismiss()).show();
+    }
+
+    private void startRoot() {
+        if (selected == null || !RootPacketService.canApply()
+                || SystemClock.elapsedRealtime() - startRequestedAt <= 400) return;
+        if (!ModeSelection.rootActivated()) {
+            openRootMode();
+            return;
+        }
+        try {
+            SharedPreferences settings = RootActivity.settings(this);
+            RootPorts ports = RootPorts.parse(RootActivity.savedPorts(settings));
+            RootPorts udpPorts = RootPorts.parse(RootActivity.savedUdpPorts(settings));
+            if (!RootPacketService.requestStart(this, selected.id, ports, udpPorts,
+                    settings.getInt("mode", RootInterface.AUTO), udp ? quic : "OFF",
+                    discordEnabled ? discord : "D0")) {
+                modeWarning(ModeSelection.STOP_ORDINARY, ModeSelection.STOP_ORDINARY_EN);
+                return;
+            }
+            startRequestedAt = SystemClock.elapsedRealtime();
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED && !settings.getBoolean("notification_prompted", false)) {
+                settings.edit().putBoolean("notification_prompted", true).apply();
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 61);
+            }
+        } catch (RuntimeException e) {
+            AppLog.error("Apply Root strategy", e);
+            ui.toast(ui.t("Не удалось запустить Root режим. Проверьте его настройки",
+                    "Could not start Root mode. Check its settings"));
+        }
     }
 
     private void startProxy() {
+        if (ModeSelection.rootSelected(this)) return;
         if (TcpStrategyScan.busy() || LogsActivity.isTesting() || launching(ProxyService.state)
                 || "Останавливается".equals(ProxyService.state) || SystemClock.elapsedRealtime() - startRequestedAt <= 400) return;
         try {
-            int chosenPort = AdbBootstrap.port(port, false);
+            int chosenPort = AdbBootstrap.port(prefs.getString("port", "1080"), false);
             Profiles.validate(chosenPort);
             if (selected == null) {
                 ui.toast("Выберите TCP-стратегию");
                 return;
             }
-            String blocked = ProfileStatus.unavailable(selected);
-            if (!blocked.isEmpty()) {
-                ui.toast(blocked);
-                return;
-            }
             if (!PacketBridge.permitted()) {
-                openActivation(true);
+                openActivation();
                 return;
             }
             prefs.edit().putString("port", Integer.toString(chosenPort)).putString("profile", selected.id).apply();
@@ -368,29 +474,20 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void stopProxy() {
+    private void stopSelected() {
         if (!canStop()) return;
-        AppLog.line("USER", "Stop requested");
-        startService(new Intent(this, ProxyService.class).setAction(ProxyService.STOP));
+        boolean rootMode = ModeSelection.rootSelected(this);
+        AppLog.line("USER", rootMode ? "Root Stop requested" : "Stop requested");
+        startService(new Intent(this, rootMode ? RootPacketService.class : ProxyService.class)
+                .setAction(rootMode ? RootPacketService.STOP : ProxyService.STOP));
     }
 
     @Override public void onBackPressed() {
         if (dashboard == null || !dashboard.dismissDropdown()) super.onBackPressed();
     }
 
-    @Override protected void onActivityResult(int request, int result, Intent data) {
-        super.onActivityResult(request, result, data);
-        if (request == ACTIVATION) {
-            boolean launch = pendingStart;
-            pendingStart = false;
-            if (launch && result == RESULT_OK) startProxy();
-        }
-    }
-
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
-        out.putBoolean("pending_start", pendingStart);
-        out.putString("port", port);
         out.putString("search", query);
     }
 
@@ -400,6 +497,7 @@ public final class MainActivity extends Activity {
             dashboard.setDark(ui.isDark());
             show(false);
         }
+        if (dashboard != null) dashboard.setResumed(true);
         ProxyService.reattachFromUi(this);
         ServiceRestoration.visible(this);
         handler.post(refresh);
@@ -407,7 +505,10 @@ public final class MainActivity extends Activity {
 
     @Override protected void onPause() {
         handler.removeCallbacks(refresh);
-        if (dashboard != null) dashboard.dismissDropdown();
+        if (dashboard != null) {
+            dashboard.setResumed(false);
+            dashboard.dismissDropdown();
+        }
         super.onPause();
     }
 

@@ -51,7 +51,7 @@ public final class DiscoveryDetailHarness {
   check(refreshed.connectPort==39751,"Fallback did not report the local connection port");
   refreshed.stop();refreshed.start();check(fallback.nsd.scoped==4,"Normal discovery did not restore physical network scope");refreshed.stop();
   Context context=new Context();Settings.Global.value=0;check(WirelessDebugging.enabled(context)==0,"OFF observation failed");check(WirelessDebugging.guidance(true,0).contains("работают через локальный канал"),"Debugging off incorrectly stopped worker status");
-  Settings.Global.value=1;check(WirelessDebugging.enabled(context)==1&&WirelessDebugging.unavailable(1).contains("включена"),"Enabled debugging misreported as disabled");
+  Settings.Global.value=1;check(WirelessDebugging.enabled(context)==1&&WirelessDebugging.summary(1).contains("включена") && WirelessDebugging.unavailable(1).contains("текущий порт"),"Enabled debugging misreported as disabled");
   Settings.Global.value=77;check(WirelessDebugging.enabled(context)==-1,"Unsupported setting value assumed valid");Settings.Global.denied=true;check(WirelessDebugging.enabled(context)==-1,"Denied observation assumed disabled");Settings.Global.denied=false;
   check("adb_wifi_enabled".equals(Settings.Global.lastKey),"Unexpected global setting requested");
   System.out.println(new JSONObject().put("passed",true).put("checks",checks).put("scope","Production discovery and read-only wireless-state helper, explicit Android NSD/settings fixtures. Android 11/12/13/14/15 code paths; no physical Samsung mDNS claim"));

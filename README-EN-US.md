@@ -7,7 +7,7 @@
 
 <div align="center">
 
-[![Android 11+](https://img.shields.io/badge/Android_11%2B-3DDC84?style=for-the-badge&logo=android&logoColor=black)](https://github.com/igareck/anti-dpi-for-russia/releases)
+[![Android 8+](https://img.shields.io/badge/Android_8%2B-3DDC84?style=for-the-badge&logo=android&logoColor=black)](https://github.com/igareck/anti-dpi-for-russia/releases)
 [![Windows](https://img.shields.io/badge/Windows-0078D6?style=for-the-badge&logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNiAxNiI%2BPHBhdGggZmlsbD0id2hpdGUiIGQ9Ik0wIDBoN3Y3SDB6TTkgMGg3djdIOXpNMCA5aDd2N0gwek05IDloN3Y3SDl6Ii8%2BPC9zdmc%2B)](https://github.com/igareck/anti-dpi-for-russia/releases)
 [![Linux](https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/igareck/anti-dpi-for-russia/releases)
 
@@ -54,7 +54,9 @@ For example, Tor bridges can connect faster and transfer data at higher speeds. 
 
 On **Windows and Linux**, the program runs in the background with its default settings.
 
-On **Android**, the VPN or Tor client connects to the local SOCKS5 proxy at `127.0.0.1:1080`.
+In **Root mode on Android**, you can also use a VPN or Tor client without any extra setup in the client. There’s no need to configure a local SOCKS5 proxy or add Igareck AntiDPI to the client’s app exclusions. Root mode processes traffic at the system level, following the same general approach as the desktop versions. Its implementation is closest to the **Linux** version.
+
+In **Regular mode (Network module) on Android**, the VPN or Tor client connects to the local SOCKS5 proxy. The default address is `127.0.0.1:1080`.
 
 ### **`What strategies are included? What do Golden and Silver mean?`**
 
@@ -74,7 +76,7 @@ On Android, use **Website checks** to test YouTube and other sites.
 
 ### **`Can I make Discord calls with Igareck AntiDPI without a VPN?`**
 
-Yes. On Android, enable **UDP over SOCKS** and **Discord/STUN** and choose a strategy for each. 
+Yes. In Regular mode, enable **UDP over SOCKS** and **Discord/STUN**. In Root mode, enable **UDP** and **Discord/STUN**. Choose a strategy in both lists.
 
 Windows and Linux currently support TCP strategies. Discord voice support is planned for those platforms.
 
@@ -98,30 +100,41 @@ The desktop CLI guides you through each step. Enter the requested `number`, `д�
 
 ### `Which platforms are supported?`
 
-**[Android 11+](https://github.com/igareck/anti-dpi-for-russia/releases)** ★ **[Windows 10/11 x64](https://github.com/igareck/anti-dpi-for-russia/releases)** ★ **[Linux Ubuntu/Debian x64](https://github.com/igareck/anti-dpi-for-russia/releases)**
+**[Android 8+](https://github.com/igareck/anti-dpi-for-russia/releases)** ★ **[Windows 10/11 x64](https://github.com/igareck/anti-dpi-for-russia/releases)** ★ **[Linux Ubuntu/Debian x64](https://github.com/igareck/anti-dpi-for-russia/releases)**
 
 ---
 
 ## Installation and Getting Started
 
-## `Android 11+`
+## `Android 8+`
 
 <details>
 <summary><code> Click to expand </code></summary>
 
 ㋡
 
-The universal `Igareck_AntiDPI_v1.1_Android_11+_Universal.apk` supports Android 11 and later on `arm64-v8a`, `armeabi-v7a`, and `x86_64`.
+The universal `Igareck_AntiDPI_v2.0_Android_8+_Universal.apk` supports Android 8 and later on `arm64-v8a`, `armeabi-v7a`, and `x86_64`.
 
-Igareck AntiDPI listens on a local SOCKS5 proxy for your VPN or Tor client. The default port is `1080`.
+**Igareck AntiDPI runs in either Regular mode (with the network module activated) or Root mode.**
+
+**In Regular mode**, your VPN or Tor client connects to Igareck's local SOCKS5 proxy. The default port is `1080`. Wi-Fi activation requires Android 11 or later. USB activation is available from Android 8.
+
+**Root mode** requires root access and NFQUEUE support. Open Root mode from the main screen and grant root access. Root mode is available on Android 8 and later.
 
 ### 1. Install the APK
 
-**[Download Android v1.1 (APK)](https://github.com/igareck/anti-dpi-for-russia/releases/tag/v1.3)**
+**[Download Android v2.0 (APK)](https://github.com/igareck/anti-dpi-for-russia/releases/tag/v2.0)**
 
 Open the downloaded APK and confirm installation. If Android asks you to allow installation from this source, grant permission to the app you used to open the APK.
 
-### 2. Activate the network module
+### 2. Activate either Regular mode or Root mode
+
+### 2.1. Regular mode (activate the network module)
+
+<details>
+<summary><code> Click to expand </code></summary>
+
+㋡
 
 Enable Android Developer options, then open **Network module** on the main screen.
 
@@ -148,26 +161,87 @@ The **Network module** screen also walks through these steps.
 2. Download and extract **[Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)** for your computer.
 3. In Igareck AntiDPI, open **Network module → Activate via USB (with a computer when Wi-Fi is unavailable)** and follow the steps. The app and the **[USB guide in Russian](android/USB_ACTIVATION_RU.txt)** list the commands for Windows, Linux, and macOS.
 
-### 3. Set up your client and start a strategy
+---
 
-1. Open **Instructions** in the Android app and choose your client.
+</details>
+
+### 2.2. Root mode (alternative)
+
+<details>
+<summary><code> Click to expand </code></summary>
+
+㋡
+
+**Set up root access on your device before using Root mode.**
+
+Root mode processes traffic in the background, like the desktop versions. It works without enabling Developer options, Wireless debugging, or USB debugging. Your VPN client can use its usual settings without a local SOCKS5 profile.
+
+Root mode is available on Android 8 and later.
+
+**You can use Magisk or KernelSU to get root access.**
+
+**Superuser privileges are required.**
+
+**Warning.** Back up your device before installing Magisk or KernelSU. Save photos, documents, and other important data. Unlocking the bootloader to run a modified version of Android resets your device to factory settings.
+
+**1. Set up root access.**
+
+If Magisk or KernelSU is already working on your device, skip to step 2.
+
+**Magisk.** Download the APK, obtain the boot image from the firmware for your device model and Android version, and patch it in the Magisk app. Follow the instructions for your device to install the patched image.
+
+[Download Magisk](https://github.com/topjohnwu/Magisk/releases) · [Installation guide](https://topjohnwu.github.io/Magisk/install.html)
+
+**KernelSU.** Download KernelSU Manager and check whether your kernel is supported. If your device is supported, prepare the boot image in KernelSU Manager and follow the official guide to install it.
+
+[Download KernelSU Manager](https://github.com/tiann/KernelSU/releases) · [Installation guide](https://kernelsu.org/guide/installation.html)
+
+**2. Set up Root mode.**
+
+If Regular mode is running, stop it. On the main screen, open **Root mode**. For the first run, leave **Network interface** set to **Auto** and both **TCP destination ports** and **UDP destination ports** set to `all`. To limit which traffic is processed, enter one port, such as `443`, or a range, such as `1000-2000`.
+
+**3. Activate Root mode and grant root access.**
+
+**Magisk.** In Igareck AntiDPI, tap **Activate**. If Magisk asks you to grant root access to the app, approve the request.
+
+**KernelSU.** First open **KernelSU Manager → Superuser → Igareck AntiDPI** and grant root access. Then return to Igareck AntiDPI and tap **Activate**.
+
+**Wait until you see `Root mode is active`.**
+
+---
+
+</details>
+
+### 3. Set up your client, start a strategy, and connect to the VPN
+
+1. **Set up your client for Regular mode**
+
+   Open **Instructions** for Regular mode in the Android app and choose your client.
 
    Exclude Igareck AntiDPI from the apps routed through the VPN client to prevent a routing loop.
 
-   Add a local SOCKS5 profile at `127.0.0.1:1080`.
+   Add a local SOCKS5 profile at `127.0.0.1:1080` or use the port configured in Igareck.
 
    Configure the client to access sites through the VPN or directly.
 
-2. Start with the Golden group and choose a TCP strategy. Tap the round **Start / Apply** button to start it. Tap it again after changing a strategy.
+2. **Set up your client for Root mode** (alternative)
+
+   In Root mode, you can use your VPN-client without special settings and a local SOCKS5 profile.
+
+3. **Start a strategy**
+
+   Start with the Golden group and choose a TCP strategy. Tap the round **Start / Apply** button to start it. Tap it again after changing a strategy.
 
    For direct Discord voice calls, enable **UDP over SOCKS** and **Discord/STUN**, then choose both strategies.
 
-3. In **Website checks**, test TCP strategies for direct access to YouTube, Discord, LinkedIn, Facebook, X, and Threads. Turn off the VPN client while testing.
+4. **Start your VPN or Tor client, or check websites for direct access**
 
-   Test VPN servers and Tor bridges in their respective clients separately from the website checks.
+   In **Website checks**, test TCP strategies for direct access to YouTube, Discord, LinkedIn, Facebook, X, and Threads in either mode. Turn off the VPN client while testing.
 
-4. Tap **Stop** to stop the strategy. To shut down the module itself, open **Network module → Stop network module**.
-5. Open **Logs and licenses** for diagnostics, log export, and full license texts.
+   Compare how your VPN configurations or Tor bridges work in your client independently of the website check results.
+
+5. Tap **Stop** to stop the strategy. To shut down the module itself, open **Network module → Stop network module**.
+6. Open **Logs and licenses** for diagnostics, log export, and full license texts.
 
 </details>
 
