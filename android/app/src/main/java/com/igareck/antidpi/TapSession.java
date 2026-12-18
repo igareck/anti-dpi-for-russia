@@ -6,6 +6,8 @@ package com.igareck.antidpi;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.os.SystemClock;
@@ -19,8 +21,11 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.net.InetAddress;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import android.os.Binder;
 import android.content.ContextWrapper;
@@ -73,7 +78,7 @@ final class TapSession {
     TapSession(Context context,Observer observer,InterfaceInventory inventory){this(context,observer);this.inventory=inventory;}
     private void checkpoint(boolean visibility)throws Exception{if(observer!=null)observer.checkpoint(tapName==null?"":tapName,visibility);}
     static void restoreTestInterfaceVisibility(Context context)throws Exception {
-        Object manager=context.getSystemService("ethernet");
+        Object manager=findEthernetManager(context);
         if(manager==null)throw new IOException("EthernetManager unavailable during recovery");
         manager.getClass().getMethod("setIncludeTestInterfaces",boolean.class).invoke(manager,false);
     }
@@ -197,6 +202,7 @@ final class TapSession {
                 put("setup_attempt",attempt);discovers=0;requests=0;frames=0;dhcpPackets=0;
                 try{
                     step("CHECK_ETHERNET_SERVICE");loadEthernetManager();
+                    checkEthernetTetheringApi();
                     refuseExistingEthernetOrTap();
                     step("CREATE_TAP");createTap();put("tap",tapName);checkpoint(false);
                     step("ETHERNET_SERVER");enableEthernetForTap();
@@ -329,10 +335,34 @@ final class TapSession {
     }
 
     @SuppressWarnings("WrongConstant")
-    private void loadEthernetManager() throws IOException {
+    private static Object findEthernetManager(Context context) throws Exception {
+        if (Build.VERSION.SDK_INT >= 30) return context.getSystemService("ethernet");
+
+        // The legacy EthernetManager creates a Handler on its constructor's thread.
+        Looper mainLooper = Looper.getMainLooper();
+        if (mainLooper == null) throw new IOException("Не удалось получить системный сервис Ethernet");
+        if (Looper.myLooper() == mainLooper) return context.getSystemService("ethernet");
+
+        FutureTask<Object> lookup = new FutureTask<>(() -> context.getSystemService("ethernet"));
+        if (!new Handler(mainLooper).post(lookup))
+            throw new IOException("Не удалось получить системный сервис Ethernet");
+        try {
+            return lookup.get(3, TimeUnit.SECONDS);
+        } catch (TimeoutException timeout) {
+            throw new IOException("Истекло время ожидания системного сервиса Ethernet", timeout);
+        } catch (ExecutionException failure) {
+            Throwable cause = failure.getCause();
+            if (cause instanceof RuntimeException) throw (RuntimeException) cause;
+            throw new IOException("Не удалось получить системный сервис Ethernet", cause);
+        } finally {
+            lookup.cancel(false);
+        }
+    }
+
+    private void loadEthernetManager() throws Exception {
         long identity = Binder.clearCallingIdentity();
         try {
-            ethernetManager = context.getSystemService("ethernet");
+            ethernetManager = findEthernetManager(context);
             if (ethernetManager == null) {
                 put("error_code", "ETHERNET_SERVICE_UNAVAILABLE");
                 throw new IOException("В этом образе Android недоступен системный сервис Ethernet");
@@ -340,6 +370,17 @@ final class TapSession {
         } finally {
             Binder.restoreCallingIdentity(identity);
         }
+    }
+
+    private void checkEthernetTetheringApi() throws ReflectiveOperationException {
+        Class<?> ethernet = ethernetManager.getClass();
+        ethernet.getMethod("setIncludeTestInterfaces", boolean.class);
+        ethernet.getMethod("requestTetheredInterface", Executor.class,
+                Class.forName("android.net.EthernetManager$TetheredInterfaceCallback"));
+        Class<?> tethering = Class.forName("android.net.TetheringManager");
+        tethering.getMethod("startTethering", Class.forName("android.net.TetheringManager$TetheringRequest"),
+                Executor.class, Class.forName("android.net.TetheringManager$StartTetheringCallback"));
+        tethering.getMethod("stopTethering", int.class);
     }
 
     /*

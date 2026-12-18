@@ -31,7 +31,7 @@ final class ServiceRestoration {
  }
  static boolean eligible(Context c){return Build.VERSION.SDK_INT>=30&&!ModeSelection.rootSelected(c)&&AutoActivation.restoreWanted(c)&&AutoActivation.established(c);}
  static boolean launchReady(Context c){
-  return EmbeddedAdb.paired()&&EmbeddedAdb.networkReady(c);
+  return EmbeddedAdb.paired()&&!EmbeddedAdb.pairingRequired()&&EmbeddedAdb.networkReady(c);
  }
  static void usbConfigurationChanged(boolean unpluggedAdbOff){
   long quiet=unpluggedAdbOff?USB_ADB_OFF_QUIET_MS:USB_QUIET_MS;
@@ -144,12 +144,13 @@ final class ServiceRestoration {
     PacketBridge.restoreAutomatically(()->attempt.wanted(c));
     if(attempt.wanted(c)){state="Сетевой модуль активен";reason="";AppLog.line("SERVICE_RESTORE","Helper restored; strategies remain stopped unless already requested");}
    }catch(CancellationException e){state="Восстановление отменено";}
+   catch(EmbeddedAdb.PairingRequiredException e){state=EmbeddedAdb.PAIRING_REQUIRED;reason=e.getMessage();AppLog.line("SERVICE_RESTORE","Waiting for renewed ADB pairing");}
    catch(Exception e){retry=attempt.wanted(c);state="Повторная попытка отложена";reason=e.getClass().getSimpleName();AppLog.line("SERVICE_RESTORE","Attempt deferred: "+reason);}
    finally{
     if(wake!=null&&wake.isHeld())wake.release();
     synchronized(LOCK){if(current==attempt)current=null;}
     if(!eligible(c)){retry=false;state=AutoActivation.restorePaused(c)?"Приостановлено пользователем":"Автовосстановление выключено";}
-    done.finish(retry);
+    done.finish(retry&&!EmbeddedAdb.pairingRequired());
    }
   });return attempt;
  }
@@ -166,7 +167,7 @@ final class ServiceRestoration {
  }
  static JobInfo.Builder builder(Context c,int id){return new JobInfo.Builder(id,new ComponentName(c,RestorationJobService.class)).setPersisted(true).setBackoffCriteria(RETRY_DELAY,JobInfo.BACKOFF_POLICY_EXPONENTIAL);}
  static void scheduleRetry(Context c,long delay){
-  if(!eligible(c)||!EmbeddedAdb.paired())return;
+  if(!eligible(c)||!EmbeddedAdb.paired()||EmbeddedAdb.pairingRequired())return;
   try{
    JobScheduler js=c.getSystemService(JobScheduler.class);if(js==null||js.getPendingJob(RETRY_JOB)!=null)return;
    JobInfo.Builder b=builder(c,RETRY_JOB).setMinimumLatency(delay);
@@ -180,6 +181,7 @@ final class ServiceRestoration {
   if(AutoActivation.restorePaused(c))return "Автовосстановление приостановлено кнопкой «Остановить сетевой модуль». Ручной запуск возобновит его.";
   if(!AutoActivation.established(c))return "Автовосстановление будет доступно после первой успешной активации.";
   if(PacketBridge.hasActiveWorker())return "Автовосстановление включено · сетевой модуль активен.";
+  if(EmbeddedAdb.pairingRequired())return "Автовосстановление ожидает повторного сопряжения ADB.";
   if(state.equals("Сетевой модуль активен"))return "Автовосстановление включено · сетевой модуль недоступен.";
   return "Автовосстановление включено · "+state+(reason.isEmpty()?"":". "+reason);
  }

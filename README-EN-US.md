@@ -113,7 +113,7 @@ The desktop CLI guides you through each step. Enter the requested `number`, `д�
 
 ㋡
 
-The universal `Igareck_AntiDPI_v2.0_Android_8+_Universal.apk` supports Android 8 and later on `arm64-v8a`, `armeabi-v7a`, and `x86_64`.
+The universal `Igareck_AntiDPI_v2.1_Android_8+_Universal.apk` supports Android 8 and later on `arm64-v8a`, `armeabi-v7a`, and `x86_64`.
 
 **Igareck AntiDPI runs in either Regular mode (with the network module activated) or Root mode.**
 
@@ -123,7 +123,7 @@ The universal `Igareck_AntiDPI_v2.0_Android_8+_Universal.apk` supports Android 8
 
 ### 1. Install the APK
 
-**[Download Android v2.0 (APK)](https://github.com/igareck/anti-dpi-for-russia/releases/tag/v2.0)**
+**[Download Android v2.1 (APK)](https://github.com/igareck/anti-dpi-for-russia/releases/tag/v2.1)**
 
 Open the downloaded APK and confirm installation. If Android asks you to allow installation from this source, grant permission to the app you used to open the APK.
 
@@ -146,20 +146,20 @@ In Android Settings, find **Build number** under device information and tap it s
 
 1. Connect to a Wi-Fi network. An internet connection is optional for pairing.
 2. Enable **Wireless debugging** and **USB debugging** in Developer options. Keep USB debugging on if you plan to switch to mobile data after activation.
-3. In Igareck AntiDPI, open **Network module** and allow notifications for entering the pairing code.
+3. In Igareck AntiDPI, open **Regular Mode (Network module)** and allow notifications for entering the pairing code.
 4. Tap **Start pairing**.
 5. Open **Developer options → Wireless debugging** and select **Pair device with pairing code**.
 6. Keep the Android code dialog open. Enter the six-digit code in the Igareck notification and tap **Send**.
 7. Return to the activation screen and wait for **Network module active**.
 8. If automatic pairing fails, use the manual port and code fields on the activation screen.
 
-The **Network module** screen also walks through these steps.
+The **Regular Mode (Network module)** menu also contains these steps in detail.
 
 ### **Over USB from a computer**
 
 1. Enable **USB debugging** in Developer options. Use a data cable to connect the unlocked device to your computer and confirm Android's **Allow USB debugging?** prompt.
 2. Download and extract **[Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)** for your computer.
-3. In Igareck AntiDPI, open **Network module → Activate via USB (with a computer when Wi-Fi is unavailable)** and follow the steps. The app and the **[USB guide in Russian](android/USB_ACTIVATION_RU.txt)** list the commands for Windows, Linux, and macOS.
+3. In Igareck AntiDPI, open **Regular Mode (Network module) → Activate via USB (with a computer when Wi-Fi is unavailable)** and follow the steps. The app and the **[USB guide in Russian](android/USB_ACTIVATION_RU.txt)** list the commands for Windows, Linux, and macOS.
 
 ---
 

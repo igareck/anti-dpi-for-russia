@@ -3,7 +3,7 @@ import java.util.concurrent.*;
 import java.util.function.*;
 
 final class PacketBridge {
- static volatile boolean alive, fail, savedWorker;
+ static volatile boolean alive, fail, savedWorker, rejectPairing;
  static volatile int launches, reattachCalls;
  static volatile CountDownLatch entered, release;
 
@@ -28,6 +28,10 @@ final class PacketBridge {
   }
   if(!keep.getAsBoolean())throw new CancellationException();
   if(fail)throw new java.io.IOException("fixture refused");
+  if(rejectPairing){
+   EmbeddedAdb.pairingRequired=true;
+   throw new EmbeddedAdb.PairingRequiredException();
+  }
   alive=true;
  }
 }

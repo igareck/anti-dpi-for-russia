@@ -1,5 +1,14 @@
 # Changelog / История изменений
 
+## 2.1 — Android v2.1 / Windows v1.0 / Linux v1.1
+
+| English | Русский |
+| --- | --- |
+| Fixed Regular mode activation over Wi-Fi when ADB requires pairing again. The app explains how to enter a new code and pauses background connection attempts. Successful pairing or a verified manual connection resumes automatic restoration. | Исправлена активация Обычного режима по Wi-Fi, когда ADB требует повторного сопряжения. Приложение подсказывает, как ввести новый код, и приостанавливает фоновые попытки подключения. Успешное сопряжение или подтверждённое ручное подключение возобновляет автовосстановление. |
+| Fixed a `Handler/Looper` error during Regular mode strategy startup on Android 8–10. The network module obtains `EthernetManager` on the worker's main thread and checks for the required Ethernet/TAP APIs before creating a TAP interface. | Устранена ошибка `Handler/Looper` при запуске стратегии в Обычном режиме на Android 8–10. Сетевой модуль получает `EthernetManager` в главном потоке worker и проверяет наличие необходимых API Ethernet/TAP до создания TAP. |
+| Fixed cleanup of records left by a v2.0 startup failure on Android 8–10 firmware without `EthernetManager.setIncludeTestInterfaces`. The app clears the record after verifying that the previous network module has exited and its TAP and engine resources have been released. | Исправлена очистка записей, оставшихся после сбоя запуска в v2.0 на Android 8–10 без метода `EthernetManager.setIncludeTestInterfaces`. Запись удаляется после проверки, что старый сетевой модуль завершился, а TAP и движок освобождены. |
+| Fixed the strategy startup message in Regular mode. If the local SOCKS5 port is in use, the app shows the address and asks you to choose a different port. | Исправлена диагностика запуска стратегии в Обычном режиме. Если локальный порт SOCKS5 занят, приложение показывает адрес и предлагает выбрать другой порт. |
+
 ## 2.0 — Android v2.0 / Windows v1.0 / Linux v1.1
 
 | English | Русский |

@@ -204,6 +204,8 @@ exact	Включается отладка	Enabling debugging
 exact	Android может запросить разрешение для текущей Wi-Fi-сети.	Android may ask you to trust the current Wi-Fi network.
 exact	Подключение к Wi-Fi потеряно. Сопряжение сохранено.	Wi-Fi connection lost. Pairing is saved.
 exact	Доступный TLS-порт ADB не обнаружен. Сопряжение сохранено. Если на главном экране «Отладка по Wi-Fi» видна строка «IP-адрес и порт», введи этот порт вручную. Иначе проверь разрешение для сети, перезапусти отладку или используй USB.	No reachable ADB TLS port found. Pairing is saved. If Wireless debugging shows IP address & Port, enter that port manually. Otherwise check the network authorization, restart debugging or use USB.
+exact	Требуется повторное сопряжение ADB	Pair ADB again
+exact	Сохранённая авторизация ADB не прошла проверку. Откройте «Активация сетевого модуля» и повторите сопряжение с новым кодом из раздела Android «Отладка по Wi-Fi».	ADB could not use the saved authorization. Open Network module activation and pair again with a new code from Wireless debugging in Android settings.
 exact	Запускается сетевой модуль	Starting the network module
 exact	ADB подключён. Запускается сетевой модуль Igareck AntiDPI.	ADB connected. Starting the Igareck AntiDPI network module.
 exact	Сетевой модуль не подтвердил запуск. Проверь беспроводную отладку и экспортируй журнал для диагностики.	The network module did not confirm startup. Check Wireless debugging and export logs for troubleshooting.
@@ -225,6 +227,7 @@ exact	Движок и «Стоп» работают через локальны�
 exact	Для запуска нажмите «Активировать сетевой модуль вручную». После перезапуска отладки порт может измениться.	Tap Activate the network module manually to start. The port can change after debugging restarts.
 exact	Автовосстановление выключено.	Automatic restore is off.
 exact	Автовосстановление приостановлено кнопкой «Остановить сетевой модуль». Ручной запуск возобновит его.	Automatic restore is paused. Start the module manually to resume it.
+exact	Автовосстановление ожидает повторного сопряжения ADB.	Automatic restoration is waiting for you to pair ADB again.
 exact	Автовосстановление будет доступно после первой успешной активации.	Automatic restore becomes available after the first successful activation.
 exact	Автовосстановление включено · сетевой модуль активен.	Automatic restore enabled · network module active.
 exact	Сопряжение и активация ADB	ADB pairing and activation
@@ -242,6 +245,9 @@ exact	Запуск локального прокси…	Starting the local proxy
 exact	Проверка отменена	Check canceled
 exact	Для nfqws2/TAP нужен Android 11 или новее.	nfqws2/TAP requires Android 11 or later.
 exact	Для nfqws2/TAP нужен Android 11 или новее	nfqws2/TAP requires Android 11 or later
+phrase	В прошивке недоступен API Ethernet/TAP для запуска стратегии	This Android build lacks the Ethernet/TAP APIs required to start a strategy
+phrase	Не удалось получить системный сервис Ethernet	Could not obtain the Android Ethernet service
+phrase	Истекло время ожидания системного сервиса Ethernet	Timed out waiting for the Android Ethernet service
 exact	Для смены стратегии активируй сетевой модуль. Текущий движок можно остановить.	Activate the module to change the strategy. You can stop the running engine.
 exact	Открой «Активация сетевого модуля» и активируй сетевой модуль.	Open Activate the network module and activate it.
 exact	В APK нет nfqws2 для текущего ABI.	This APK lacks nfqws2 for the device's ABI.
@@ -309,6 +315,8 @@ phrase	Не подтверждены независимые входы YouTube	C
 phrase	не удалось получить тело тестового файла	could not download the test file body
 phrase	Сначала останови стратегии кнопкой Стоп.	Tap Stop to stop the strategies first.
 phrase	Активируй сетевой модуль для проверки 	Activate the network module to check 
+phrase	Порт SOCKS5 занят (	SOCKS5 port in use (
+phrase	Выберите другой порт в меню сетевого модуля.	Choose another port in the network module menu.
 phrase	Пример диапазона: 1-45, 60, T100-T120	Example range: 1-45, 60, T100-T120
 phrase	Сохранённый сетевой модуль недоступен	The saved network module is unavailable
 phrase	Журнал сетевого модуля недоступен: 	Network module log unavailable: 

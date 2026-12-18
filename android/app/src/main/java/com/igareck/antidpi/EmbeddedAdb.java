@@ -9,10 +9,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import org.json.*;
+import io.github.muntashirakon.adb.AdbPairingRequiredException;
 import io.github.muntashirakon.adb.AdbStream;
 
 /** One-app activation: pair locally, launch the fixed worker, then close ADB. */
 final class EmbeddedAdb {
+ static final String PAIRING_REQUIRED="Требуется повторное сопряжение ADB";
+ private static final String PAIR_AGAIN="Сохранённая авторизация ADB не прошла проверку. Откройте «Активация сетевого модуля» и повторите сопряжение с новым кодом из раздела Android «Отладка по Wi-Fi».";
  private static final Object LAUNCH=new Object(),STATE=new Object();
  private static final long USB_RECOVERY_WINDOW_MS=120000,USB_ADB_OFF_DISCOVERY_MS=2500;
  private static final AtomicReference<UsbAdbLoss> usbAdbLoss=new AtomicReference<>();
@@ -49,8 +52,9 @@ final class EmbeddedAdb {
  private static final class UsbModeReconnect extends IOException {}
  static void init(Context owner){synchronized(STATE){if(context!=null)return;context=owner.getApplicationContext();preferences=context.getSharedPreferences("embedded_adb",Context.MODE_PRIVATE);discovery=new AdbDiscovery(context);}}
  static boolean paired(){return preferences!=null&&preferences.getBoolean("paired",false)&&AdbIdentity.exists(context);}
+ static boolean pairingRequired(){return preferences!=null&&preferences.getBoolean("pairing_required",false);}
  static boolean canActivate(){return android.os.Build.VERSION.SDK_INT>=30&&paired();}
- static boolean backgroundLaunchAllowed(){return context!=null&&AutoActivation.restoreWanted(context)&&!busy&&networkReady(context);}
+ static boolean backgroundLaunchAllowed(){return context!=null&&AutoActivation.restoreWanted(context)&&!busy&&!pairingRequired()&&networkReady(context);}
  static boolean networkReady(Context c){
   return AutoActivation.wifiConnected(c)&&(wirelessEnabled()==1||
    (SystemClock.elapsedRealtime()>=nextBackgroundEnable&&AutoActivation.automatic(c)&&AutoActivation.permission(c)));
@@ -58,8 +62,16 @@ final class EmbeddedAdb {
  static boolean busy(){return busy;}
  static boolean searching(){return discovery!=null&&discovery.running();}
  static int wirelessEnabled(){return context==null?-1:WirelessDebugging.enabled(context);}
- static String status(){if(PacketBridge.hasActiveWorker())return "Сетевой модуль активен";if(state.equals("Модуль не активирован")&&paired())return "Сопряжение сохранено";return state.equals("Сетевой модуль активен")&&!PacketBridge.hasActiveWorker()?"Требуется повторная активация":state;}
- static String detail(){if(PacketBridge.hasActiveWorker())return "Сетевой модуль доступен через собственный канал. Wi-Fi-отладка для управления и повторного запуска стратегий не требуется.";if(state.equals("Модуль не активирован")&&paired())return "Включи беспроводную отладку и нажми «Активировать сетевой модуль вручную». Повторный код не нужен.";return state.equals("Сетевой модуль активен")?"Связь с сетевым модулем потеряна. Подключитесь к Wi-Fi или используйте «Запуск через USB».":detail;}
+ static String status(){
+  if(PacketBridge.hasActiveWorker())return "Сетевой модуль активен";
+  if(state.equals("Модуль не активирован")&&paired())return pairingRequired()?PAIRING_REQUIRED:"Сопряжение сохранено";
+  return state.equals("Сетевой модуль активен")?"Требуется повторная активация":state;
+ }
+ static String detail(){
+  if(PacketBridge.hasActiveWorker())return "Сетевой модуль доступен через собственный канал. Wi-Fi-отладка для управления и повторного запуска стратегий не требуется.";
+  if(state.equals("Модуль не активирован")&&paired())return pairingRequired()?PAIR_AGAIN:"Включи беспроводную отладку и нажми «Активировать сетевой модуль вручную». Повторный код не нужен.";
+  return state.equals("Сетевой модуль активен")?"Связь с сетевым модулем потеряна. Подключитесь к Wi-Fi или используйте «Запуск через USB».":detail;
+ }
  static void activated(){nextBackgroundEnable=0;ServiceRestoration.activated(context);failureStage="";workerFailure="";stage("Сетевой модуль активен","Управляйте стратегиями с главного экрана.");}
  static int pairPort(){return discovery==null?0:discovery.pairingPort;}
  static int connectPort(){return discovery==null?0:discovery.connectPort;}
@@ -73,13 +85,18 @@ final class EmbeddedAdb {
  private static void stage(String value,String text){state=value;detail=text;lastError="";AppLog.line("ADB_ACTIVATION",value);}
  static void failed(String operation,Throwable error){
   if(error instanceof CancellationException){state=paired()?"Сопряжение сохранено":"Модуль не активирован";detail="Активация отменена.";return;}
-  if(!state.equals("Активация не завершена"))failureStage=state;lastError=error.getClass().getSimpleName();state="Активация не завершена";
+  if(!state.equals("Активация не завершена")&&!state.equals(PAIRING_REQUIRED))failureStage=state;
+  lastError=error.getClass().getSimpleName();
+  state=error instanceof PairingRequiredException?PAIRING_REQUIRED:"Активация не завершена";
   detail=(paired()?"Сопряжение сохранено. Проверь беспроводную отладку и порт подключения, затем повтори активацию.":"Проверь свежий код и порт сопряжения. Окно Android с кодом должно оставаться открытым.");
   if(failureStage.equals("Подключение к ADB"))detail=WirelessDebugging.unavailable(wirelessEnabled());
   if(error instanceof UserMessage)detail=error.getMessage();
   AppLog.line("ADB_ACTIVATION_ERROR",operation+"; "+lastError+"; stage="+failureStage);
  }
  private static class UserMessage extends IOException {UserMessage(String message){super(message);}}
+ static final class PairingRequiredException extends UserMessage {
+  PairingRequiredException(){super(PAIR_AGAIN);}
+ }
  static final class ActivationRequiredException extends UserMessage {
   ActivationRequiredException(){super("Сопряжение сохранено. Для запуска подключись к Wi-Fi или используй «Запуск через USB» с компьютера.");}
  }
@@ -111,7 +128,7 @@ final class EmbeddedAdb {
   if(port==0)port=pairPort();if(port==0)throw new UserMessage("Порт сопряжения ещё не найден. Открой окно «Сопряжение с помощью кода» или введи его порт вручную.");
   synchronized(LAUNCH){wanted(own);busy=true;stage("Выполняется сопряжение","Не закрывай окно Android с кодом сопряжения.");
    try(AdbClient client=new AdbClient(context,true)){active=client;if(!client.pair("127.0.0.1",port,code))throw new IOException("Pairing rejected");wanted(own);
-    if(!preferences.edit().putBoolean("paired",true).commit())throw new IOException("Cannot save pairing state");
+    if(!preferences.edit().putBoolean("paired",true).remove("pairing_required").commit())throw new IOException("Cannot save pairing state");
     stage("Сопряжение сохранено","Можно активировать сетевой модуль. Код повторно вводить не требуется.");
    }finally{active=null;busy=false;code="";}
   }
@@ -142,7 +159,7 @@ final class EmbeddedAdb {
  private static String launchWireless(long own,boolean userRequested,BooleanSupplier keep,UsbModeChange usbMode)throws Exception{
    wanted(own,keep);
    if(context==null||!paired())throw new UserMessage("Открой «Активация сетевого модуля» и выполни сопряжение ADB.");
-   if(!keep.getAsBoolean())throw new CancellationException();
+   if(!userRequested&&pairingRequired())throw new PairingRequiredException();
    if(!wifiConnected())throw new ActivationRequiredException();
    busy=true;workerFailure="";
    // Keep the subscription alive across pairing completion and activation.
@@ -168,6 +185,7 @@ final class EmbeddedAdb {
     boolean connected=false,refreshed=false,cycleChecked=false,cycled=false;
     int attempts=0,systemPort=0;
     java.util.HashSet<Integer> tried=new java.util.HashSet<>();
+    java.util.HashSet<Integer> pairingRejected=new java.util.HashSet<>();
     while(attempts<8&&SystemClock.elapsedRealtime()<candidateDeadline){
      wanted(own,keep);
      if(!wifiConnected())throw new ActivationRequiredException();
@@ -177,6 +195,7 @@ final class EmbeddedAdb {
      int cached=now>=preferFreshUntil||manual!=0||resolved!=0||systemPort!=0?preferences.getInt("last_connect_port",0):0;
      for(int candidate:AdbPorts.candidates(manual,resolved,systemPort,cached))if(!tried.contains(candidate)){port=candidate;break;}
      if(port==0){
+      if(!reconnectingUsb&&(pairingRejected.contains(resolved)||pairingRejected.contains(systemPort)))break;
       if(!refreshed&&now>=preferFreshUntil&&(shortWait||now-noCandidateSince>=1500)){
        refreshed=true;noCandidateSince=now;
        AppLog.line("ADB_DISCOVERY","Refreshing connection discovery without a network filter");
@@ -186,7 +205,7 @@ final class EmbeddedAdb {
          &&(userRequested||reconnectingUsb||canTryUsbRecovery(usbAdbLoss.get(),now))){
        cycleChecked=true;cycled=restartWireless(own,keep,userRequested||reconnectingUsb);
        if(cycled){
-        preferences.edit().putInt("last_connect_port",0).apply();tried.clear();
+        preferences.edit().putInt("last_connect_port",0).apply();tried.clear();pairingRejected.clear();
         noCandidateSince=SystemClock.elapsedRealtime();continue;
        }
       }
@@ -197,10 +216,29 @@ final class EmbeddedAdb {
      UsbAdbLoss connectingLoss=usbAdbLoss.get();
      String source=port==manual?"manual":port==resolved?"discovery":port==systemPort?"system_property":"last_success";
      AppLog.line("ADB_CONNECT","Trying local TLS port="+port+" source="+source);
-     try{if(!client.connectLocal(port))throw new IOException("ADB connect not acknowledged");wanted(own,keep);preferences.edit().putInt("last_connect_port",port).apply();usbAdbLoss.compareAndSet(connectingLoss,null);connected=true;AppLog.line("ADB_CONNECT","Verified local TLS port="+port+" source="+source);break;}
-     catch(Exception e){try{client.close();}catch(Exception ignored){}active=null;client=null;wanted(own);if(!keep.getAsBoolean())throw new CancellationException();AppLog.line("ADB_CONNECT_RETRY","Local candidate failed: "+e.getClass().getSimpleName()+" port="+port+" source="+source);}
+     try{
+      if(!client.connectLocal(port))throw new IOException("ADB connect not acknowledged");
+      wanted(own,keep);
+      preferences.edit().putInt("last_connect_port",port).remove("pairing_required").apply();
+      usbAdbLoss.compareAndSet(connectingLoss,null);connected=true;
+      AppLog.line("ADB_CONNECT","Verified local TLS port="+port+" source="+source);break;
+     }catch(Exception e){
+      try{client.close();}catch(Exception ignored){}
+      active=null;client=null;wanted(own,keep);
+      // A manual or cached port alone cannot identify the current ADB TLS service.
+      if(e instanceof AdbPairingRequiredException&&(port==resolved||port==systemPort))pairingRejected.add(port);
+      AppLog.line("ADB_CONNECT_RETRY","Local candidate failed: "+e.getClass().getSimpleName()+" port="+port+" source="+source);
+     }
     }
     if(!connected){
+     wanted(own,keep);
+     int rejectedPort=connectPort();
+     if(!pairingRejected.contains(rejectedPort))rejectedPort=AdbPorts.systemPort();
+     if(pairingRejected.contains(rejectedPort)&&wirelessEnabled()!=0&&wifiConnected()){
+      preferences.edit().putBoolean("pairing_required",true).apply();
+      AppLog.line("ADB_PAIRING_REQUIRED","Saved authorization rejected at local TLS port="+rejectedPort);
+      throw new PairingRequiredException();
+     }
      AppLog.line("ADB_ENDPOINT_TIMEOUT","wireless_setting="+wirelessEnabled()+"; discovered_port="+connectPort()+"; system_port="+systemPort+"; attempts="+attempts+"; discovery_refresh="+refreshed+"; wireless_cycle="+cycled);
      throw new UserMessage("Доступный TLS-порт ADB не обнаружен. Сопряжение сохранено. Если на главном экране «Отладка по Wi-Fi» видна строка «IP-адрес и порт», введи этот порт вручную. Иначе проверь разрешение для сети, перезапусти отладку или используй USB.");
     }
@@ -329,6 +367,7 @@ final class EmbeddedAdb {
   }
  }
  static void cancel(){generation++;Pending p=pending;if(p!=null){p.cancelled=true;p.replied.countDown();}AdbClient c=active;if(c!=null)new Thread(()->{try{c.close();}catch(Exception ignored){}},"adb-cancel").start();endSearch();if(PacketBridge.hasActiveWorker()){state="Сетевой модуль активен";detail="Отменены только поиск и активация. Активный сетевой модуль сохранён; для остановки движка нажми Стоп.";}else{state=paired()?"Сопряжение сохранено":"Модуль не активирован";detail="Активация отменена.";}}
- static String snapshot(){try{return new JSONObject().put("paired",paired()).put("state",PacketBridge.hasActiveWorker()?"Сетевой модуль активен":status()).put("activation_operation_state",status()).put("detail",detail()).put("worker_active",PacketBridge.hasActiveWorker()).put("wireless_debugging_enabled",wirelessEnabled()).put("activation_options",new JSONObject(AutoActivation.snapshot(context))).put("service_restoration",new JSONObject(ServiceRestoration.snapshot(context))).put("discovery",new JSONObject(discovery==null?"{}":discovery.snapshot())).put("busy",busy).put("error_type",lastError).put("failure_stage",failureStage).put("worker_failure",workerFailure).put("pair_port_discovered",pairPort()!=0).put("connect_port_discovered",connectPort()!=0).put("local_device_only",true).put("external_shizuku_required",false).toString();}catch(Exception e){return "{}";}}
+ static String snapshot(){try{return new JSONObject().put("paired",paired()).put("pairing_required",pairingRequired())
+   .put("state",PacketBridge.hasActiveWorker()?"Сетевой модуль активен":status()).put("activation_operation_state",status()).put("detail",detail()).put("worker_active",PacketBridge.hasActiveWorker()).put("wireless_debugging_enabled",wirelessEnabled()).put("activation_options",new JSONObject(AutoActivation.snapshot(context))).put("service_restoration",new JSONObject(ServiceRestoration.snapshot(context))).put("discovery",new JSONObject(discovery==null?"{}":discovery.snapshot())).put("busy",busy).put("error_type",lastError).put("failure_stage",failureStage).put("worker_failure",workerFailure).put("pair_port_discovered",pairPort()!=0).put("connect_port_discovered",connectPort()!=0).put("local_device_only",true).put("external_shizuku_required",false).toString();}catch(Exception e){return "{}";}}
  private EmbeddedAdb(){}
 }

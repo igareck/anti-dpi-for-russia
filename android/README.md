@@ -1,6 +1,6 @@
-# Igareck AntiDPI Android v2.0
+# Igareck AntiDPI Android v2.1
 
-Для установки скачайте **Igareck_AntiDPI_v2.0_Android_8+_Universal.apk** из [Releases](https://github.com/igareck/anti-dpi-for-russia/releases). Один APK содержит нативные библиотеки для arm64-v8a, armeabi-v7a и x86_64.
+Для установки скачайте **Igareck_AntiDPI_v2.1_Android_8+_Universal.apk** из [Releases](https://github.com/igareck/anti-dpi-for-russia/releases). Один APK содержит нативные библиотеки для arm64-v8a, armeabi-v7a и x86_64.
 
 В обоих режимах (Обычный и Root) TCP- и UDP-трафик IPv4 обрабатывается с помощью `nfqws2` и стратегий на Lua. Обычный режим использует стек `lwIP` и интерфейс `TAP`. В Root режиме пакеты поступают в `nfqws2` через `NFQUEUE`. В обоих режимах доступны стратегии TCP1–TCP484, QUIC Q1–Q5 и Discord/STUN D1–D8.
 
@@ -25,7 +25,7 @@ Root режим обрабатывает трафик на уровне сист
 
 Проверка сайтов работает в Обычном и Root режимах. Метка (pass) означает два успешных замера, (unstable) — один из двух.
 
-Присутствуют руководства по запуску Обычного/Root режимов, кнопка проверки/загрузки актуальных обновлений из GitHub, светлая/темная темы, экпорт логов и диагностика.
+Присутствуют руководства по запуску Обычного/Root режимов, кнопка проверки/загрузки актуальных обновлений из GitHub, светлая/темная темы, экспорт логов и диагностика.
 
 [Быстрый старт](README_ANDROID_RU.txt) · [Запуск сетевого модуля через USB](USB_ACTIVATION_RU.txt) · [Сборка APK](BUILDING.md) · [Лицензии Android](THIRD_PARTY_NOTICES.md)
 

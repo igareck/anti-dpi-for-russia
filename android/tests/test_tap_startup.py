@@ -63,18 +63,23 @@ public class TapStartupHarness {
  public static int heldRequests;
  public static String advertisedTap;
  public static boolean keepStaleTap,unavailableFirst,ethernetMissing;
+ static boolean ethernetNeedsLooper,ethernetApiMissing;
  public static Runnable onWrite;public static final ArrayDeque<byte[]> queue=new ArrayDeque<>();static int checks;
  public static class Tap {final ParcelFileDescriptor fd;Tap()throws Exception{fd=new ParcelFileDescriptor();}public String getInterfaceName(){return "testtap"+created;}public ParcelFileDescriptor getFileDescriptor(){return fd;}}
  public static class TestNetwork {public Tap createTapInterface()throws Exception{created++;discovers=requests=0;return new Tap();}}
  public static class C extends Context {
   public Object getSystemService(String name){
    if(name.equals("test_network"))return new TestNetwork();
-   return ethernetMissing?null:new android.net.EthernetManager();
+   if(ethernetMissing)return null;
+   if(ethernetNeedsLooper&&Looper.myLooper()!=Looper.getMainLooper())
+    throw new RuntimeException("Can't create handler inside thread that has not called Looper.prepare()");
+   return ethernetApiMissing?new Object():new android.net.EthernetManager();
   }
  }
  static void check(boolean ok,String s){checks++;if(!ok)throw new AssertionError(s);}
  static void reset(){created=closed=released=stops=visibility=readiness=discovers=requests=0;offerAfter=ackAfter=1;firstFails=never=getterDenied=hidden=failStop=wrongXid=false;queue.clear();onWrite=null;SystemClock.offset=0;offerDelay=0;firstDiscoverAt=-1;dropStart=denyStart=false;
   heldRequests=0;advertisedTap=null;keepStaleTap=unavailableFirst=ethernetMissing=false;
+  ethernetNeedsLooper=ethernetApiMissing=false;Build.VERSION.SDK_INT=35;
  }
  static void u16(byte[] b,int p,int n){b[p]=(byte)(n>>8);b[p+1]=(byte)n;}
  static byte[] reply(byte[] client,int type){byte[] b=client.clone();u16(b,34,67);u16(b,36,68);int d=42;b[d]=2;System.arraycopy(new byte[]{10,1,2,3},0,b,d+16,4);System.arraycopy(new byte[]{10,1,2,1},0,b,26,4);Arrays.fill(b,d+240,b.length,(byte)0);int p=d+240;b[p++]=53;b[p++]=1;b[p++]=(byte)type;for(int opt:new int[]{54,3,6}){b[p++]=(byte)opt;b[p++]=4;System.arraycopy(new byte[]{10,1,2,1},0,b,p,4);p+=4;}b[p]=(byte)255;return b;}
@@ -106,6 +111,33 @@ public class TapStartupHarness {
   check(created==1&&value(tap).getString("status").equals("TAP_READY"),
       "TAP could not start after Ethernet became available");
   tap.close();
+ }
+ static void checkLegacyEthernet()throws Exception{
+  reset();Build.VERSION.SDK_INT=29;ethernetNeedsLooper=true;
+  TapSession tap=fresh();
+  tap.open();
+  check(created==1&&"TAP_READY".equals(value(tap).getString("status")),
+      "Ethernet manager with an implicit Handler could not start from the worker thread");
+  tap.close();
+  check(closed==1&&released==1&&visibility==0,"Legacy startup changed TAP teardown");
+  java.util.concurrent.FutureTask<Void> recovery=new java.util.concurrent.FutureTask<>(()->{
+   TapSession.restoreTestInterfaceVisibility(new C());
+   return null;
+  });
+  new Handler(Looper.getMainLooper()).post(recovery);
+  recovery.get(4,java.util.concurrent.TimeUnit.SECONDS);
+  check(visibility==-1,"Recovery already on the main thread did not restore Ethernet visibility");
+
+  reset();Build.VERSION.SDK_INT=29;ethernetNeedsLooper=true;ethernetApiMissing=true;
+  tap=fresh();
+  try{tap.open();throw new AssertionError("Firmware without Ethernet tethering API started");}
+  catch(java.io.IOException expected){
+   check(expected.getMessage().contains("API Ethernet/TAP")
+       &&"ETHERNET_TAP_API_UNAVAILABLE".equals(value(tap).getString("error_code")),
+       "Missing Ethernet tethering API did not produce its own diagnostic");
+  }
+  check(created==0&&visibility==0&&heldRequests==0&&stops==0&&value(tap).getBoolean("cleanup_ok"),
+      "Missing Ethernet tethering API was discovered after modifying TAP/tethering");
  }
  static void checkStaleTapRecovery()throws Exception{
   reset();
@@ -184,6 +216,7 @@ public class TapStartupHarness {
   checkUnavailableThenReady();
   checkUnusableTetheringSelections();
   checkMissingEthernet();
+  checkLegacyEthernet();
   System.out.println(new JSONObject().put("passed",true).put("checks",checks).put("production_tap_open_and_dhcp",true).put("android_managers_frames_clock_inventory","injected fixtures").put("physical_samsung_tested",false));
  }
 }'''}

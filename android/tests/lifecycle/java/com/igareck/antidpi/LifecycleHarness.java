@@ -454,7 +454,7 @@ public final class LifecycleHarness {
     try{check(third.sweep(null,null).getBoolean("verified"),"Recovery retained a lock after verification");}finally{third.close();}
    }
   });
-  test("production service replaces child without replacing its TAP and Lua workspace",()->{
+  test("production service distinguishes a busy SOCKS5 port and can retry and apply after cleanup",()->{
    java.io.File root=RecoveryHarness.root();
    java.nio.file.Path assets=java.nio.file.Path.of(System.getProperty("igareck.test.assets"));
    java.nio.file.Path apk=root.toPath().resolve("fixture.apk");
@@ -471,6 +471,8 @@ public final class LifecycleHarness {
        for arg in "$@"; do
          case "$arg" in
            --igareck-instance=*) instance=${arg#*=} ;;
+           --igareck-port=42077) printf '[IGARECK_BIND_ERROR] errno=98\n' >&2; exit 1 ;;
+           --igareck-port=42078) printf '[IGARECK_BIND_ERROR] errno=13\n' >&2; exit 1 ;;
            --igareck-udp=1) udp=true ;;
            --igareck-quic=*) quic=${arg#*=} ;;
            --igareck-discord=*) discord=${arg#*=} ;;
@@ -483,16 +485,33 @@ public final class LifecycleHarness {
    String previousNative=System.getProperty("igareck.test.native");
    System.setProperty("igareck.test.native",root.getPath());System.setProperty("igareck.test.apk",apk.toString());
    android.system.Os.packetSocketReady=true;
-   NativePacketService worker=new NativePacketService(new Context(),true);
+   Context context=new Context();
+   NativePacketService worker=new NativePacketService(context,true);
    String own=UUID.randomUUID().toString();
    String epoch=new JSONObject(worker.status()).getString("service_epoch");
    set(worker,"recovery",RecoveryHarness.manager(root,epoch,new RecoveryHarness.Host()));
    IBinder token=new Binder();
-   int transfers=android.net.LocalSocket.descriptorTransfers;
    Field tapField=NativePacketService.class.getDeclaredField("tap");tapField.setAccessible(true);
    Field childField=NativePacketService.class.getDeclaredField("child");childField.setAccessible(true);
    Field workField=NativePacketService.class.getDeclaredField("work");workField.setAccessible(true);
    try{
+    JSONObject busy=new JSONObject(worker.startProxy("T10",42077,false,token,UUID.randomUUID().toString()));
+    String message=busy.getString("error");
+    check(busy.getString("state").equals("ERROR")&&message.equals(
+        "IOException: Порт SOCKS5 занят (127.0.0.1:42077). Выберите другой порт в меню сетевого модуля."),
+        "Occupied port diagnosis missing: "+message);
+    check(!busy.getBoolean("native_alive")&&busy.getBoolean("workspace_cleanup_ok")
+        &&tapField.get(worker)==null&&workField.get(worker)==null,"Busy port left owned resources");
+    UiLanguage.toggle(context);
+    try{
+     check(UiLanguage.text(context,message).equals(
+         "IOException: SOCKS5 port in use (127.0.0.1:42077). Choose another port in the network module menu."),
+         "Occupied port diagnosis not translated");
+    }finally{UiLanguage.toggle(context);}
+    JSONObject denied=new JSONObject(worker.startProxy("T10",42078,false,token,UUID.randomUUID().toString()));
+    check(denied.getString("state").equals("ERROR")&&denied.getString("error").equals(
+        "IOException: nfqws2 завершился при инициализации"),"Unrelated bind error reported as a busy port");
+    int transfers=android.net.LocalSocket.descriptorTransfers;
     JSONObject cold=new JSONObject(worker.startProxy("T1",1080,false,token,own));
     check(cold.getString("state").equals("RUNNING"),"Cold fixture start "+cold.optString("error"));
     TapSession tap=(TapSession)tapField.get(worker);

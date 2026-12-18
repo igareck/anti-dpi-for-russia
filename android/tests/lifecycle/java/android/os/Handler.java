@@ -1,1 +1,19 @@
-package android.os; import java.util.concurrent.*; public class Handler {public static final ExecutorService MAIN=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"fake-android-main");t.setDaemon(true);return t;});public Handler(Looper l){} public boolean post(Runnable r){MAIN.execute(r);return true;}}
+package android.os;
+
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public class Handler {
+    public static final ExecutorService MAIN = Executors.newSingleThreadExecutor(callback -> {
+        Thread thread = new Thread(callback, "fake-android-main");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    public Handler(Looper looper) {}
+
+    public boolean post(Runnable callback) {
+        MAIN.execute(() -> Looper.dispatchMain(callback));
+        return true;
+    }
+}

@@ -37,7 +37,7 @@ public final class AdbActivationService extends Service {
   Notification.Builder b=new Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle("Igareck · "+UiLanguage.text(this,EmbeddedAdb.status())).setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text)).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(!alert).setVisibility(Notification.VISIBILITY_PRIVATE);
   if(Build.VERSION.SDK_INT>=31)b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
   if(pairingRequested&&!busy)b.addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_send,UiLanguage.text(this,"Ввести код"),input).addRemoteInput(new RemoteInput.Builder(CODE).setLabel(UiLanguage.text(this,"6 цифр из окна сопряжения Android")).build()).build());
-  if(EmbeddedAdb.paired()&&!busy)b.addAction(new Notification.Action.Builder(android.R.drawable.ic_media_play,UiLanguage.text(this,"Активировать"),activate).build());
+  if(EmbeddedAdb.paired()&&!busy&&!EmbeddedAdb.pairingRequired())b.addAction(new Notification.Action.Builder(android.R.drawable.ic_media_play,UiLanguage.text(this,"Активировать"),activate).build());
   b.addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel,UiLanguage.text(this,"Отмена"),cancel).build());return b.build();
  }
  @Override public int onStartCommand(Intent intent,int flags,int startId){

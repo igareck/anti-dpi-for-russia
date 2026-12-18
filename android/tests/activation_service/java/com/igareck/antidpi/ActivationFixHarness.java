@@ -37,6 +37,9 @@ public final class ActivationFixHarness {
    ((Runnable)field(s,"refresh")).run();check(s.notifications.last.onlyOnce,"Periodic refresh keeps alerting");
    PacketBridge.fail=true;s.onStartCommand(intent(s,AdbActivationService.PAIR).putExtra(AdbActivationService.CODE,"123456"),0,3);settled(s);
    n=notification(s,false);check(EmbeddedAdb.paired&&!has(n,"Ввести код")&&has(n,"Активировать"),"Successful pairing followed by activation error still asks for another code");
+   EmbeddedAdb.pairingRequired=true;
+   check(!has(notification(s,false),"Активировать"),"Rejected authorization still offered the notification retry shortcut");
+   EmbeddedAdb.pairingRequired=false;
    PacketBridge.fail=false;s.onStartCommand(intent(s,AdbActivationService.ACTIVATE),0,4);settled(s);check(s.stoppedStartId==4&&s.calls.contains("remove"),"Successful activation did not end current foreground start");
    EmbeddedAdb.gate=new CountDownLatch(1);s.onStartCommand(intent(s,AdbActivationService.PAIR).putExtra(AdbActivationService.CODE,"123456"),0,7);s.onStartCommand(intent(s,AdbActivationService.ACTIVATE),0,8);EmbeddedAdb.gate.countDown();settled(s);check(s.stoppedStartId==8,"Ignored duplicate start left foreground service alive after success");EmbeddedAdb.gate=null;
    AdbActivationService cancel=new AdbActivationService();services.add(cancel);cancel.onCreate();EmbeddedAdb.gate=new CountDownLatch(1);

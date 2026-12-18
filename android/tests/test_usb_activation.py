@@ -8,6 +8,7 @@ files={str(p.relative_to(base)):p for p in base.rglob('*.java') if str(p.relativ
 files.update({str(p.relative_to(overrides)):p for p in overrides.rglob('*.java')})
 prod=r/'app/src/main/java/com/igareck/antidpi'
 src=list(files.values())+[prod/n for n in ['EmbeddedAdb.java','AdbBootstrap.java','AutoActivation.java','UsbActivationProvider.java','UsbModeChange.java','UsbCommands.java','WorkerChannel.java','WirelessDebugging.java','AdbDiscovery.java','AdbDiscoveryState.java','AdbPorts.java','WorkerFailure.java','AppIdentity.java','ActivationPermission.java']]
+src.append(r/'vendor/libadb-android/libadb/src/main/java/io/github/muntashirakon/adb/AdbPairingRequiredException.java')
 subprocess.run([a.jdk+'/bin/javac','-encoding','UTF-8','-cp',a.json_jar,'-d',str(out),*map(str,src)],check=True)
 run=subprocess.run([a.jdk+'/bin/java','-cp',str(out)+':'+a.json_jar,'com.igareck.antidpi.UsbActivationHarness'],capture_output=True,text=True,timeout=25)
 (out/'stdout.log').write_text(run.stdout);(out/'stderr.log').write_text(run.stderr)

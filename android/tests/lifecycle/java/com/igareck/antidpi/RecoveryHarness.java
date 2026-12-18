@@ -1,4 +1,6 @@
 package com.igareck.antidpi;
+import android.content.Context;
+import android.os.Build;
 import java.io.*;
 import java.nio.file.*;
 import java.util.*;
@@ -15,12 +17,17 @@ public final class RecoveryHarness {
  static String id(){return UUID.randomUUID().toString();}
  static final class Host implements PacketRecovery.Host {
   int pid=101,restores,liveCountdown;boolean visibilityFails,childAlive;String iface="";
+  PacketRecovery.AndroidHost androidVisibility;
   Map<Integer,String> ticks=new HashMap<>();
   public int pid(){return pid;}
   public String startTicks(int pid){return ticks.getOrDefault(pid,"");}
   public List<Integer> nativePids(String instance){if(liveCountdown>0){liveCountdown--;return Arrays.asList(201);}return childAlive?Arrays.asList(201):Collections.emptyList();}
   public List<String> interfaces(){return iface.isEmpty()?Collections.emptyList():Arrays.asList(iface);}
-  public void restoreVisibility()throws Exception{restores++;if(visibilityFails)throw new IOException("injected visibility failure");}
+  public boolean restoreVisibility()throws Exception{
+   restores++;
+   if(visibilityFails)throw new IOException("injected visibility failure");
+   return androidVisibility==null||androidVisibility.restoreVisibility();
+  }
  }
  static File root()throws Exception{return Files.createTempDirectory("igareck-recovery-").toFile();}
  static File legacy(File root,String instance)throws Exception{
@@ -41,6 +48,71 @@ public final class RecoveryHarness {
   throw new AssertionError("No output from verifier: "+expected);
  }
  static void run()throws Exception {
+  test("legacy failed Ethernet startup leaves a recoverable v2.0 journal after the owner exits",()->{
+   int sdk=Build.VERSION.SDK_INT;
+   Build.VERSION.SDK_INT=29;
+   TapSession.visibilityMethodMissing=true;
+   File root=root();String instance=id(),epoch=id();
+   Host owner=new Host(),next=new Host();
+   owner.ticks.put(101,"10");
+   next.pid=102;next.iface="eth0";
+   next.androidVisibility=new PacketRecovery.AndroidHost(new Context());
+   try(PacketRecovery previous=manager(root,epoch,owner);PacketRecovery updated=manager(root,id(),next)){
+    File dir=previous.begin(instance);
+    // v2.0 wrote the visibility checkpoint before looking up the missing method.
+    previous.checkpoint(dir,"testtap1",true);
+    rejected(()->updated.sweep(instance,epoch));
+    check(dir.isDirectory()&&next.restores==0,"Recovery ignored the live worker's lock");
+    previous.close();
+    JSONObject cleanup=updated.sweep(instance,epoch);
+    check(cleanup.getBoolean("verified")&&cleanup.getBoolean("workspace_cleanup_ok")
+        &&!cleanup.getBoolean("visibility_restored")&&!dir.exists()&&next.restores==1
+        &&next.iface.equals("eth0"),"Legacy journal could not be cleared with its resources released");
+   }finally{
+    TapSession.visibilityMethodMissing=false;
+    Build.VERSION.SDK_INT=sdk;
+   }
+  });
+  test("independent Stop verification accepts missing legacy API after release",()->{
+   int sdk=Build.VERSION.SDK_INT;
+   Build.VERSION.SDK_INT=29;
+   TapSession.visibilityMethodMissing=true;
+   File root=root();String instance=id(),epoch=id();
+   Host next=new Host();next.pid=102;next.androidVisibility=new PacketRecovery.AndroidHost(new Context());
+   try {
+    File dir;
+    try(PacketRecovery previous=manager(root,epoch,new Host())){
+     dir=previous.begin(instance);previous.checkpoint(dir,"testtap1",true);
+    }
+    try(PacketRecovery verifier=manager(root,epoch,next)){
+     verifier.verifyReleasedRun(instance,epoch);
+     check(!dir.exists()&&next.restores==1,"Missing legacy visibility API blocked independent Stop verification");
+    }
+   }finally{
+    TapSession.visibilityMethodMissing=false;
+    Build.VERSION.SDK_INT=sdk;
+   }
+  });
+  test("missing visibility method on newer Android retains the journal",()->{
+   int sdk=Build.VERSION.SDK_INT;
+   Build.VERSION.SDK_INT=35;
+   TapSession.visibilityMethodMissing=true;
+   File root=root();String instance=id(),epoch=id();
+   Host next=new Host();next.pid=102;next.androidVisibility=new PacketRecovery.AndroidHost(new Context());
+   try {
+    File dir;
+    try(PacketRecovery previous=manager(root,epoch,new Host())){
+     dir=previous.begin(instance);previous.checkpoint(dir,"testtap1",true);
+    }
+    try(PacketRecovery updated=manager(root,id(),next)){
+     try{updated.sweep(instance,epoch);throw new AssertionError("Missing modern API accepted");}
+     catch(NoSuchMethodException expected){check(dir.isDirectory(),"Failed recovery discarded its journal");}
+    }
+   }finally{
+    TapSession.visibilityMethodMissing=false;
+    Build.VERSION.SDK_INT=sdk;
+   }
+  });
   test("verifier lease survives actual owner process death and receives kernel EOF",()->{
    Path output=root().toPath().resolve("verifier.out");String instance=id();
    Process owner=leaseFixture("lease-owner",output.toString(),instance,id()).start();

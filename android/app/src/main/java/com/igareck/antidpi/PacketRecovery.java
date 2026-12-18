@@ -2,6 +2,7 @@
 package com.igareck.antidpi;
 
 import android.content.Context;
+import android.os.Build;
 import android.os.Process;
 import android.os.SystemClock;
 import android.system.ErrnoException;
@@ -27,7 +28,7 @@ final class PacketRecovery implements AutoCloseable {
   int pid(); String startTicks(int pid)throws Exception;
   List<Integer> nativePids(String instance)throws Exception;
   List<String> interfaces()throws Exception;
-  void restoreVisibility()throws Exception;
+  boolean restoreVisibility()throws Exception;
  }
  static final class AndroidHost implements Host {
   private final Context context;
@@ -70,7 +71,17 @@ final class PacketRecovery implements AutoCloseable {
    }
    return result;
   }
-  public void restoreVisibility()throws Exception{TapSession.restoreTestInterfaceVisibility(context);}
+  public boolean restoreVisibility()throws Exception{
+   try{
+    TapSession.restoreTestInterfaceVisibility(context);
+    return true;
+   }catch(NoSuchMethodException unavailable){
+    if(Build.VERSION.SDK_INT>=30)throw unavailable;
+    // v2.0 could checkpoint this setting on older firmware before finding
+    // that the setter was missing. The caller has verified resource release.
+    return false;
+   }
+  }
  }
  private static final Set<String> FILES=new HashSet<>(Arrays.asList("owner.json","owner.json.tmp","zapret-lib.lua","zapret-antidpi.lua","igareck-actual-tls.lua"));
  private final File root;private final int uid;private final String epoch;private final Host host;
@@ -216,7 +227,7 @@ final class PacketRecovery implements AutoCloseable {
   if(explicit||!dirs.isEmpty()){
    boolean needed=explicit;
    for(File dir:dirs){JSONObject owner=owners.get(dir);needed|=owner==null||owner.optBoolean("visibility_requested");}
-   if(needed){host.restoreVisibility();visibility=true;}
+   if(needed)visibility=host.restoreVisibility();
   }
   JSONArray removed=new JSONArray();
   for(File dir:dirs){remove(dir);removed.put(dir.getName().substring(prefix().length()));}

@@ -17,12 +17,14 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.ZipFile;
 import org.json.*;
 
 /** Shell UID 2000 owns the TAP and exactly one native child. Never a VpnService. */
 public final class NativePacketService extends ITransportService.Stub {
  static final String AVD_COMPAT_LOG="[IGARECK_AVD_COMPAT]";
+ private static final String PORT_IN_USE_MARKER="[IGARECK_BIND_ERROR] errno="+OsConstants.EADDRINUSE;
  private final Context context;
  private final ApplicationInfo application;
  private final String workerCapability;
@@ -49,7 +51,6 @@ public final class NativePacketService extends ITransportService.Stub {
  private volatile boolean workspaceCleanupOk=true;
  private volatile IBinder ownerToken;
  private IBinder.DeathRecipient death;
- private volatile CountDownLatch ready;
  private volatile CountDownLatch snapshot;
  private volatile Thread output;
  private volatile long lastOperation=SystemClock.elapsedRealtime();
@@ -168,8 +169,11 @@ public final class NativePacketService extends ITransportService.Stub {
      log("[IGARECK_RECIPE] number="+recipeNumber+" sha256="+recipeHash+" catalogue_sha256="+Catalogue.SHA256+" ports=1-65535 udp="+udp+" quic="+quic+" quic_sha256="+quicHash+" discord="+discord+" discord_sha256="+discordHash);
      ProcessBuilder builder=new ProcessBuilder(command).directory(work).redirectErrorStream(true);
      for(String key:new String[]{"LUA_PATH","LUA_CPATH","LUA_INIT","LUA_INIT_5_4"})builder.environment().remove(key);
-     ready=new CountDownLatch(1);child=builder.start();final java.lang.Process owned=child;
-     output=new Thread(()->readOutput(owned),"nfqws2-output");output.setDaemon(true);output.start();
+     CountDownLatch startupReady=new CountDownLatch(1);
+     AtomicBoolean portInUse=new AtomicBoolean();
+     child=builder.start();final java.lang.Process owned=child;
+     Thread reader=new Thread(()->readOutput(owned,startupReady,portInUse),"nfqws2-output");
+     reader.setDaemon(true);output=reader;reader.start();
      long until=SystemClock.elapsedRealtime()+8000;StructPollfd poll=new StructPollfd();poll.fd=server.getFileDescriptor();poll.events=(short)OsConstants.POLLIN;
      while(Os.poll(new StructPollfd[]{poll},100)==0){check();if(!owned.isAlive())throw new IOException("nfqws2 завершился до подключения TAP");if(SystemClock.elapsedRealtime()>until)throw new IOException("nfqws2 не запросил TAP FD");}
      check();
@@ -179,7 +183,17 @@ public final class NativePacketService extends ITransportService.Stub {
       peer.getOutputStream().write(tap.configuration());peer.getOutputStream().flush();peer.setFileDescriptorsForSend(null);
      }
      until=SystemClock.elapsedRealtime()+8000;
-     while(!ready.await(100,TimeUnit.MILLISECONDS)){check();if(!owned.isAlive())throw new IOException("nfqws2 завершился при инициализации");if(SystemClock.elapsedRealtime()>until)throw new IOException("nfqws2 не подтвердил SOCKS-вход");}
+     while(!startupReady.await(100,TimeUnit.MILLISECONDS)){
+      check();
+      if(!owned.isAlive()){
+       // Process exit can arrive before the reader consumes the bind error.
+       reader.join(500);
+       if(chosenPort>0&&portInUse.get())
+        throw new IOException("Порт SOCKS5 занят (127.0.0.1:"+chosenPort+"). Выберите другой порт в меню сетевого модуля.");
+       throw new IOException("nfqws2 завершился при инициализации");
+      }
+      if(SystemClock.elapsedRealtime()>until)throw new IOException("nfqws2 не подтвердил SOCKS-вход");
+     }
      check();if(!owned.isAlive())throw new IOException("nfqws2 завершился после старта");state="RUNNING";
      log("[IGARECK_TRANSPORT_READY] profile="+profile+" instance="+instance+" uid="+Process.myUid()+" port="+port);
      if(probes==null)logAvdCompatibility(recipe,"run");
@@ -209,14 +223,15 @@ public final class NativePacketService extends ITransportService.Stub {
   long identity=Binder.clearCallingIdentity();
   try{owned.cancel();}finally{Binder.restoreCallingIdentity(identity);}
  }
- private void readOutput(java.lang.Process owned){
+ private void readOutput(java.lang.Process owned,CountDownLatch startupReady,AtomicBoolean portInUse){
   try(BufferedReader in=new BufferedReader(new InputStreamReader(owned.getInputStream(),StandardCharsets.UTF_8))){
    String line;while((line=in.readLine())!=null){log(line);
+    if(PORT_IN_USE_MARKER.equals(line))portInUse.set(true);
     if(child==owned&&line.startsWith("[IGARECK_PROBE_PORT]")&&line.endsWith("instance="+instance)){
      java.util.regex.Matcher m=java.util.regex.Pattern.compile("profile=(T[0-9]+) port=([0-9]+) ").matcher(line);
      if(m.find())synchronized(stateLock){try{youtubePorts=new JSONObject(youtubePorts).put(m.group(1),Integer.parseInt(m.group(2))).toString();}catch(Exception e){log("[IGARECK_PROBE_PORT_ERROR]");}}
     }
-    if(child==owned&&line.startsWith("[IGARECK_LISTEN_READY]")&&line.contains("instance="+instance)&&line.contains("udp_associate="+(udpEnabled?"true":"false"))&&(!udpEnabled||(line.contains("quic="+quicProfile+" ")&&line.contains("discord="+discordProfile+" ")))){CountDownLatch r=ready;if(r!=null)r.countDown();}
+    if(child==owned&&line.startsWith("[IGARECK_LISTEN_READY]")&&line.contains("instance="+instance)&&line.contains("udp_associate="+(udpEnabled?"true":"false"))&&(!udpEnabled||(line.contains("quic="+quicProfile+" ")&&line.contains("discord="+discordProfile+" "))))startupReady.countDown();
     String marker="[IGARECK_NFQWS2_METRICS] ";if(child==owned&&line.startsWith(marker)){lastMetrics=line.substring(marker.length());if(line.contains("\"event\":\"SNAPSHOT\"")){CountDownLatch waiter=snapshot;if(waiter!=null)waiter.countDown();}}
    }
   }catch(IOException e){log("[IGARECK_PACKET_READER] "+e.getClass().getSimpleName());}

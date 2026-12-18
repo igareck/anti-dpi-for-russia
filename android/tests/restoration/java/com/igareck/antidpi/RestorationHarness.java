@@ -43,6 +43,22 @@ public final class RestorationHarness {
  ServiceRestoration.boot(c,"boot_completed");ServiceRestoration.visible(c);check(Context.starts.isEmpty(),"Paused restoration resumed on boot/app opening");check(AutoActivation.restorePaused(new Context()),"Pause did not survive application recreation");
  ServiceRestoration.manual(c);check(!AutoActivation.restorePaused(c)&&ServiceRestoration.eligible(c),"Explicit launch did not clear pause");PacketBridge.release=null;PacketBridge.entered=null;
  PacketBridge.fail=true;check(attempt(c),"Bootstrap failure did not request backoff");PacketBridge.fail=false;
+ PacketBridge.rejectPairing=true;
+ check(!attempt(c)&&!ServiceRestoration.launchReady(c),"Rejected authorization requested a background retry");
+ check(ServiceRestoration.describe(c).contains("повторного сопряжения"),"Recovery did not explain why it was waiting");
+ PacketBridge.rejectPairing=false;
+ Context.jobs.cancel(ServiceRestoration.RETRY_JOB);Context.starts.clear();
+ Context.cm.available();ServiceRestoration.visible(c);
+ check(Context.jobs.getPendingJob(ServiceRestoration.RETRY_JOB)==null&&Context.starts.isEmpty(),
+     "Wi-Fi return or opening the app resumed recovery before pairing");
+ int beforePairing=PacketBridge.launches;
+ check(!attempt(c)&&PacketBridge.launches==beforePairing,"Periodic job used rejected authorization");
+ PacketBridge.savedWorker=true;
+ check(!attempt(c)&&PacketBridge.alive&&PacketBridge.launches==beforePairing,
+     "Rejected Wi-Fi pairing blocked reattachment to a live worker");
+ PacketBridge.savedWorker=false;PacketBridge.alive=false;
+ EmbeddedAdb.pairingRequired=false;
+ check(!attempt(c)&&PacketBridge.alive,"Recovery did not resume after renewed pairing");
  AutoActivation.setRestoreEnabled(c,false);ServiceRestoration.optionsChanged(c);check(Context.jobs.jobs.isEmpty()&&!ServiceRestoration.eligible(c),"Disabled restoration retained jobs");AutoActivation.setRestoreEnabled(c,true);ServiceRestoration.optionsChanged(c);
  PacketBridge.alive=false;Context.denyForeground=true;Context.jobs.cancel(ServiceRestoration.RETRY_JOB);ServiceRestoration.visible(c);check(Context.jobs.getPendingJob(ServiceRestoration.RETRY_JOB)!=null,"Foreground-start rejection did not fall back to JobScheduler");Context.denyForeground=false;
  Context.permission=false;EmbeddedAdb.wireless=1;check(ServiceRestoration.eligible(c)&&ServiceRestoration.launchReady(c),"Saved pairing could not use already-enabled debugging without a settings grant");Context.permission=true;EmbeddedAdb.wireless=0;
