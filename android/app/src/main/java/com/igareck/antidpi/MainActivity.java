@@ -424,6 +424,13 @@ public final class MainActivity extends Activity {
         }
         try {
             SharedPreferences settings = RootActivity.settings(this);
+            RootAppSelection apps = RootAppSelection.read(this);
+            if (apps.enabled && apps.resolve(getPackageManager()).isEmpty()) {
+                openRootMode();
+                ui.toast(ui.t("Выберите хотя бы одно приложение в настройках Root",
+                        "Select at least one app in Root settings"));
+                return;
+            }
             RootPorts ports = RootPorts.parse(RootActivity.savedPorts(settings));
             RootPorts udpPorts = RootPorts.parse(RootActivity.savedUdpPorts(settings));
             if (!RootPacketService.requestStart(this, selected.id, ports, udpPorts,
@@ -489,6 +496,16 @@ public final class MainActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         out.putString("search", query);
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && dashboard != null && !isFinishing()) BatteryOptimization.offerOnFirstOpen(this);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == BatteryOptimization.REQUEST) BatteryOptimization.logResult(this);
     }
 
     @Override protected void onResume() {

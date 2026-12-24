@@ -1,8 +1,8 @@
 /* Copyright (C) 2026 Igor Krauch. SPDX-License-Identifier: GPL-3.0-or-later */
 package com.igareck.antidpi;
 
-import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.os.Handler;
@@ -14,14 +14,16 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-public final class RootActivity extends Activity {
+public final class RootActivity extends ModeActivationActivity {
+    private static final String ACTIVATE = "root_activation";
     private static final String INTERFACE_SELECTION = "interface_selection";
     private static final String UDP_PORTS = "udp_ports";
     private final Handler main = new Handler(Looper.getMainLooper());
     private ScreenUi ui;
     private EditText ports, udpPorts;
     private ScreenUi.Dropdown mode;
-    private Button activate, deactivate;
+    private Button activate, deactivate, selectApps;
+    private TextView appSelectionSummary;
     private TextView status, details, strategy;
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
@@ -70,7 +72,13 @@ public final class RootActivity extends Activity {
                         + "Applies to the \"UDP\" and \"Discord/STUN\" strategies when their checkboxes are enabled on the main screen.");
         udpPorts = addPortField(settings, ui.t("Порты назначения UDP", "UDP destination ports"), udpHelp, 0x1562);
 
-        activate = ui.button(ui.t("Активировать", "Activate"), true, view -> applySettings());
+        selectApps = ui.button(ui.t("Выбрать приложения", "Choose apps"),
+                view -> startActivity(new Intent(this, RootAppsActivity.class)));
+        ui.add(settings, selectApps, 4);
+        appSelectionSummary = ui.text("", 13, ScreenUi.MUTED);
+        ui.add(settings, appSelectionSummary, 12);
+
+        activate = ui.button(ui.t("Активировать", "Activate"), true, view -> applySettings(true));
         deactivate = ui.button(ui.t("Отключить Root режим", "Turn off Root mode"), view -> {
             RootPacketService.requestDeactivation(this);
             drawStatus();
@@ -119,11 +127,12 @@ public final class RootActivity extends Activity {
         return preferences.getString(UDP_PORTS, RootPorts.DEFAULT.toString());
     }
 
-    private void applySettings() {
+    private void applySettings(boolean offerBatteryExemption) {
         if (RootPacketService.busy()) return;
         RootPorts selection = readPorts(ports);
         RootPorts udpSelection = readPorts(udpPorts);
         if (selection == null || udpSelection == null) return;
+        if (offerBatteryExemption && !ModeSelection.rootActivated() && deferForBatteryOffer(ACTIVATE)) return;
         int interfaceMode = mode.getSelectedItemPosition();
         try {
             if (!ModeSelection.rootActivated()
@@ -143,6 +152,10 @@ public final class RootActivity extends Activity {
         ports.setText(value);
         udpPorts.setText(udpValue);
         drawStatus();
+    }
+
+    @Override void completeActivation(String activation) {
+        if (ACTIVATE.equals(activation)) applySettings(false);
     }
 
     private RootPorts readPorts(EditText field) {
@@ -183,6 +196,7 @@ public final class RootActivity extends Activity {
         ports.setEnabled(!busy);
         udpPorts.setEnabled(!busy);
         mode.setEnabled(!busy);
+        selectApps.setEnabled(!busy);
         if (busy) mode.dismiss();
         activate.setEnabled(!busy);
         activate.setText(active ? ui.t("Сохранить настройки", "Save settings") : ui.t("Активировать", "Activate"));
@@ -240,6 +254,9 @@ public final class RootActivity extends Activity {
             case "SOCKS_ACTIVE":
             case "CLEANUP":
             case RootAccess.SU_MISSING:
+            case "APP_FILTER":
+            case "APP_SELECTION_EMPTY":
+            case "APP_SELECTION_CHANGED":
                 return statusHint(this, code);
             case "QUEUE_BUSY":
                 return ui.t("Номер очереди занят. Сохраните логи", "The queue number is occupied. Save the logs");
@@ -249,6 +266,17 @@ public final class RootActivity extends Activity {
     }
 
     static String statusHint(Context context, String code) {
+        if ("APP_SELECTION_EMPTY".equals(code)) {
+            return UiLanguage.choose(context, RootAppSelection.EMPTY_MESSAGE, RootAppSelection.EMPTY_MESSAGE_EN);
+        }
+        if ("APP_SELECTION_CHANGED".equals(code)) {
+            return UiLanguage.choose(context, "Список приложений изменился. Проверьте выбор и запустите стратегию снова",
+                    "The app list changed. Review your selection and restart the strategy");
+        }
+        if ("APP_FILTER".equals(code)) {
+            return UiLanguage.choose(context, "Не удалось установить правила выбора приложений. Сохраните логи",
+                    "Could not install the per-app rules. Export the logs");
+        }
         if ("SOCKS_ACTIVE".equals(code)) {
             return UiLanguage.choose(context, ModeSelection.STOP_ORDINARY, ModeSelection.STOP_ORDINARY_EN);
         }
@@ -265,6 +293,10 @@ public final class RootActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        RootAppSelection apps = RootAppSelection.read(this);
+        appSelectionSummary.setText(apps.enabled
+                ? ui.t("Выбрано приложений ", "Apps selected ") + apps.resolve(getPackageManager()).size()
+                : ui.t("Системная обработка", "System-wide processing"));
         main.post(refresh);
     }
 

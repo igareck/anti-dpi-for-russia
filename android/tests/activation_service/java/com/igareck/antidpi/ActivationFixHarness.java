@@ -37,6 +37,14 @@ public final class ActivationFixHarness {
    ((Runnable)field(s,"refresh")).run();check(s.notifications.last.onlyOnce,"Periodic refresh keeps alerting");
    PacketBridge.fail=true;s.onStartCommand(intent(s,AdbActivationService.PAIR).putExtra(AdbActivationService.CODE,"123456"),0,3);settled(s);
    n=notification(s,false);check(EmbeddedAdb.paired&&!has(n,"Ввести код")&&has(n,"Активировать"),"Successful pairing followed by activation error still asks for another code");
+   PendingIntent shortcut=n.actions.stream().filter(a->"Активировать".equals(a.label)).findFirst().get().intent;
+   check(shortcut.foreground&&AdbActivationService.ACTIVATE.equals(shortcut.intent.getAction()),"Granted or disabled battery offer changed notification activation");
+   BatteryOptimization.offer=true;
+   try {
+    shortcut=notification(s,false).actions.stream().filter(a->"Активировать".equals(a.label)).findFirst().get().intent;
+    check(!shortcut.foreground&&AdbActivationService.ACTIVATE_FROM_NOTIFICATION.equals(shortcut.intent.getAction()),
+        "Missing battery exemption did not route the manual shortcut to the activation screen");
+   } finally {BatteryOptimization.offer=false;}
    EmbeddedAdb.pairingRequired=true;
    check(!has(notification(s,false),"Активировать"),"Rejected authorization still offered the notification retry shortcut");
    EmbeddedAdb.pairingRequired=false;
@@ -87,4 +95,9 @@ public final class ActivationFixHarness {
    System.out.println(new JSONObject().put("passed",true).put("checks",checks).put("scope","Production activation Service, discovery, port policy and error sanitizer; explicit Android notification/NSD boundary fixtures, no Samsung popup claim"));
   }finally{for(AdbActivationService s:services)s.onDestroy();}
  }
+}
+
+final class BatteryOptimization {
+ static boolean offer;
+ static boolean shouldOffer(Context context){return offer;}
 }

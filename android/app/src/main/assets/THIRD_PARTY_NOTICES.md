@@ -1,4 +1,4 @@
-Igareck AntiDPI Android · v2.1
+Igareck AntiDPI Android · v2.2
 Copyright (C) 2026 Igor Krauch (github.com/igareck).
 The application, catalogue integration and TAP/SOCKS adapters are licensed
 under GPL-3.0-or-later. Corresponding application source and build scripts are

@@ -200,6 +200,8 @@ If Magisk or KernelSU is already working on your device, skip to step 2.
 
 If Regular mode is running, stop it. On the main screen, open **Root mode**. For the first run, leave **Network interface** set to **Auto** and both **TCP destination ports** and **UDP destination ports** set to `all`. To limit which traffic is processed, enter one port, such as `443`, or a range, such as `1000-2000`.
 
+Open **Choose apps** to limit traffic processing to selected apps, such as Karing.
+
 **3. Activate Root mode and grant root access.**
 
 **Magisk.** In Igareck AntiDPI, tap **Activate**. If Magisk asks you to grant root access to the app, approve the request.

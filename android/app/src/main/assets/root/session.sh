@@ -88,6 +88,8 @@ cleanup() {
     fi
     for chain in $owned_chains; do
         ipt -F "$chain" || failed=1
+    done
+    for chain in $owned_chains; do
         ipt -X "$chain" || failed=1
     done
     if [ -n "$child" ]; then
@@ -124,7 +126,7 @@ set_chain_interface() {
     else
         set -- -R "$chain" "$rule_number" "$@"
     fi
-    try_ipt "$@" -m mark ! --mark "$mark/$mark" -j NFQUEUE --queue-num "$queue" --queue-bypass
+    try_ipt "$@"
 }
 
 set_interface() {
@@ -134,32 +136,72 @@ set_interface() {
     fi
     # Record each successful change so a retry can resume after a partial update.
     set --
-    if [ -n "$scan_ports" ]; then
-        set -- --sport "$scan_ports" -m owner --uid-owner "$owner"
+    if [ -n "$app_uids" ]; then
+        set -- -j "$app_gate"
+    else
+        set -- -j NFQUEUE --queue-num "$queue" --queue-bypass
     fi
-    set_chain_interface "$out" 1 "$out_iface" -o "$next" -p tcp --dport "$rule_ports" "$@" || return $?
+    if [ -n "$scan_ports" ]; then
+        set -- --sport "$scan_ports" -m owner --uid-owner "$owner" "$@"
+    fi
+    set_chain_interface "$out" 1 "$out_iface" -o "$next" -p tcp --dport "$rule_ports" \
+        -m mark ! --mark "$mark/$mark" "$@" || return $?
     out_iface=$next
     set --
     if [ -n "$scan_ports" ]; then
         set -- --dport "$scan_ports"
+    elif [ -n "$app_uids" ]; then
+        set -- -m conntrack --ctdir REPLY -m connmark --mark "$app_connmark"
     fi
     set_chain_interface "$in" 1 "$in_iface" -i "$next" -p tcp --sport "$rule_ports" \
-        --tcp-flags SYN,ACK SYN,ACK "$@" || return $?
+        --tcp-flags SYN,ACK SYN,ACK "$@" -m mark ! --mark "$mark/$mark" \
+        -j NFQUEUE --queue-num "$queue" --queue-bypass || return $?
     in_iface=$next
     if [ "$datagrams" = 1 ]; then
         # These profiles only act on outgoing QUIC and Discord/STUN.
+        if [ -n "$app_uids" ]; then
+            set -- -j "$app_gate"
+        else
+            set -- -j NFQUEUE --queue-num "$queue" --queue-bypass
+        fi
         set_chain_interface "$udp" 2 "$udp_iface" -o "$next" -p udp --dport "$udp_rule_ports" \
-            ! -d 224.0.0.0/3 || return $?
+            ! -d 224.0.0.0/3 -m mark ! --mark "$mark/$mark" "$@" || return $?
         udp_iface=$next
     fi
     active=$next
 }
 
 read_counters() {
+    if [ -n "$app_uids" ]; then
+        try_ipt -xnvL "$app_queue"
+        return $?
+    fi
     try_ipt -xnvL "$out" || return $?
     if [ "$datagrams" = 1 ]; then
         try_ipt -xnvL "$udp" || return $?
     fi
+}
+
+setup_app_filter() {
+    app_gate="IGR${owner}A"
+    app_queue="IGR${owner}Q"
+    ipt -N "$app_gate" || fail APP_FILTER
+    owned_chains="$owned_chains $app_gate"
+    ipt -N "$app_queue" || fail APP_FILTER
+    owned_chains="$owned_chains $app_queue"
+
+    # Reserve a fresh tag for this session and leave existing connection marks alone.
+    # Match the reply only if the original SYN was sent by a selected UID.
+    {
+        printf '*mangle\n'
+        printf '%s\n' "-A $app_queue -p tcp --syn -m conntrack --ctdir ORIGINAL -m connmark --mark 0 -j CONNMARK --set-xmark $app_connmark/0xffffffff"
+        printf '%s\n' "-A $app_queue -j NFQUEUE --queue-num $queue --queue-bypass"
+        for app_uid in $app_uids; do
+            printf '%s\n' "-A $app_gate -m owner --uid-owner $app_uid -g $app_queue"
+        done
+        printf 'COMMIT\n'
+    } > "$work/app-filter.rules" || fail APP_FILTER
+    iptables-restore --noflush -w "$iptables_wait" < "$work/app-filter.rules" || fail APP_FILTER
 }
 
 report() {
@@ -194,7 +236,7 @@ case "$apk" in /data/app/*/base.apk) ;; *) fail PACKAGE ;; esac
 case "$engine" in "${apk%/*}"/lib/*/libnfqws2_root.so) ;; *) fail PACKAGE ;; esac
 [ -r "$apk" ] && [ -x "$engine" ] || fail PACKAGE
 out="IGR${owner}O" in="IGR${owner}I" udp="IGR${owner}U"
-scan_ports=
+scan_ports= app_uids= app_connmark=
 queue=$((27100 + owner % 256))
 work= child= owned_chains= out_hook= in_hook= udp_hook= active=- out_iface=- in_iface=- udp_iface=-
 trap cleanup EXIT
@@ -220,6 +262,19 @@ if [ "$operation" = scan ]; then
     out="IGR${owner}S${slot}O"
     in="IGR${owner}S${slot}I"
     queue=$((30000 + (owner % 256) * 5 + slot - 1))
+elif [ "$operation" = scoped ]; then
+    [ "$#" -ge 9 ] || fail PROTOCOL
+    case "$1" in ""|,*|*,|*,,*|*[!0-9,]*) fail APP_FILTER ;; esac
+    case "$2" in
+        0x49[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) app_connmark=$2 ;;
+        *) fail PROTOCOL ;;
+    esac
+    app_uids=$(printf '%s' "$1" | tr ',' ' ') || fail APP_FILTER
+    for app_uid in $app_uids; do
+        [ "${#app_uid}" -le 10 ] && [ "$app_uid" -ge 10000 ] && [ "$app_uid" -le 2147483647 ] ||
+            fail APP_FILTER
+    done
+    shift 2
 elif [ "$operation" != run ]; then
     fail PROTOCOL
 fi
@@ -293,6 +348,9 @@ ipt -N "$out" || fail FIREWALL
 owned_chains=$out
 ipt -N "$in" || fail FIREWALL
 owned_chains="$out $in"
+if [ -n "$app_uids" ]; then
+    setup_app_filter
+fi
 # Let Android's earlier mangle rules run before NFQUEUE returns its verdict.
 ipt -A OUTPUT -j "$out" || fail FIREWALL
 out_hook=1

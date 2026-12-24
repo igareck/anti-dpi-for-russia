@@ -1,5 +1,14 @@
 # Changelog / История изменений
 
+## 2.2 — Android v2.2 / Windows v1.0 / Linux v1.1
+
+| English | Русский |
+| --- | --- |
+| Added Battery optimization to Settings / Logs and licenses. Offer battery optimization exemption is enabled by default.<br>The app offers to exempt Igareck AntiDPI from Android battery optimization on first launch after a fresh installation and when you manually activate Regular or Root mode.<br>The Request exemption manually button is in the same section.<br>The exemption helps prevent the network module from losing activation due to Android battery optimization. | Добавлен раздел «Оптимизация батареи» в меню «Настройки Логи и лицензии». Опция «Предлагать исключение из оптимизации батареи» активирована по умолчанию.<br>По умолчанию приложение предлагает системное исключение Igareck AntiDPI из оптимизации батареи Android (отключает режим энергосбережения Android для приложения Igareck AntiDPI) при первом запуске после чистой установки и при ручной активации Обычного режима или Root.<br>Кнопка «Запросить исключение вручную» доступна в том же разделе.<br>Данная опция, когда активирована, позволяет избежать потери активации сетевого модуля, возникающей из-за работающего режима энергосбережения Android. |
+| Added Choose apps to Root mode settings. When enabled, traffic processing is limited to the selected apps. System-wide processing remains the default. | В настройки Root-режима добавлено меню «Выбрать приложения». При включении обрабатывается трафик выбранных приложений. По умолчанию действует системная обработка. |
+| Fixed APK signature verification for in-app updates on older Android versions. The app asks Android to read the downloaded APK’s signing certificate and checks it against the installed app’s certificate. | Исправлена проверка подписи APK при обновлении из приложения на старых версиях Android. Приложение запрашивает у системы сертификат загруженного APK и сверяет его с сертификатом установленной версии. |
+| This release includes unchanged Windows v1.0 and Linux v1.1 files from `v1.3`. | В релиз входят неизмененные файлы Windows v1.0 и Linux v1.1 из `v1.3`. |
+
 ## 2.1 — Android v2.1 / Windows v1.0 / Linux v1.1
 
 | English | Русский |
@@ -8,6 +17,7 @@
 | Fixed a `Handler/Looper` error during Regular mode strategy startup on Android 8–10. The network module obtains `EthernetManager` on the worker's main thread and checks for the required Ethernet/TAP APIs before creating a TAP interface. | Устранена ошибка `Handler/Looper` при запуске стратегии в Обычном режиме на Android 8–10. Сетевой модуль получает `EthernetManager` в главном потоке worker и проверяет наличие необходимых API Ethernet/TAP до создания TAP. |
 | Fixed cleanup of records left by a v2.0 startup failure on Android 8–10 firmware without `EthernetManager.setIncludeTestInterfaces`. The app clears the record after verifying that the previous network module has exited and its TAP and engine resources have been released. | Исправлена очистка записей, оставшихся после сбоя запуска в v2.0 на Android 8–10 без метода `EthernetManager.setIncludeTestInterfaces`. Запись удаляется после проверки, что старый сетевой модуль завершился, а TAP и движок освобождены. |
 | Fixed the strategy startup message in Regular mode. If the local SOCKS5 port is in use, the app shows the address and asks you to choose a different port. | Исправлена диагностика запуска стратегии в Обычном режиме. Если локальный порт SOCKS5 занят, приложение показывает адрес и предлагает выбрать другой порт. |
+| This release includes unchanged Windows v1.0 and Linux v1.1 files from `v1.3`. | В релиз входят неизмененные файлы Windows v1.0 и Linux v1.1 из `v1.3`. |
 
 ## 2.0 — Android v2.0 / Windows v1.0 / Linux v1.1
 

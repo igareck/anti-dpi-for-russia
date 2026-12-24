@@ -14,6 +14,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ThreadLocalRandom;
 
 /** A single su session. The embedded script owns the engine and every firewall change. */
 final class RootSession {
@@ -39,17 +41,24 @@ final class RootSession {
     private final Handler handler;
     private final Callbacks callbacks;
     private final ScanPorts scanPorts;
+    private final String appUids;
     private java.lang.Process process;
     private boolean closed;
     private boolean abort;
 
     RootSession(Context context, RootPorts ports, RootPorts udpPorts, Catalogue.Recipe recipe,
-                String quic, String discord, Handler handler, Callbacks callbacks) {
-        this(context, ports, udpPorts, recipe, quic, discord, handler, callbacks, null);
+                String quic, String discord, Handler handler, Callbacks callbacks, String appUids) {
+        this(context, ports, udpPorts, recipe, quic, discord, handler, callbacks, null, appUids);
     }
 
     RootSession(Context context, RootPorts ports, RootPorts udpPorts, Catalogue.Recipe recipe,
                 String quic, String discord, Handler handler, Callbacks callbacks, ScanPorts scanPorts) {
+        this(context, ports, udpPorts, recipe, quic, discord, handler, callbacks, scanPorts, "");
+    }
+
+    private RootSession(Context context, RootPorts ports, RootPorts udpPorts, Catalogue.Recipe recipe,
+                        String quic, String discord, Handler handler, Callbacks callbacks,
+                        ScanPorts scanPorts, String appUids) {
         this.context = context;
         this.ports = ports;
         this.udpPorts = udpPorts;
@@ -59,6 +68,7 @@ final class RootSession {
         this.handler = handler;
         this.callbacks = callbacks;
         this.scanPorts = scanPorts;
+        this.appUids = appUids;
     }
 
     void start() {
@@ -69,7 +79,7 @@ final class RootSession {
         String error = "";
         try {
             String command = command(script(), context.getApplicationInfo(), Process.myUid(), ports, udpPorts, recipe,
-                    quic, discord, usesAvdCompatibleTcp(), scanPorts);
+                    quic, discord, usesAvdCompatibleTcp(), scanPorts, appUids);
             java.lang.Process child;
             try {
                 child = new ProcessBuilder("su", "-c", command).redirectErrorStream(true).start();
@@ -152,14 +162,14 @@ final class RootSession {
 
     static String command(String script, ApplicationInfo app, int owner, RootPorts ports, RootPorts udpPorts,
                           Catalogue.Recipe recipe, String quic, String discord, boolean compatibleTcp) throws IOException {
-        return command(script, app, owner, ports, udpPorts, recipe, quic, discord, compatibleTcp, null);
+        return command(script, app, owner, ports, udpPorts, recipe, quic, discord, compatibleTcp, null, "");
     }
 
     private static String command(String script, ApplicationInfo app, int owner, RootPorts ports, RootPorts udpPorts,
                                   Catalogue.Recipe recipe, String quic, String discord, boolean compatibleTcp,
-                                  ScanPorts scanPorts) throws IOException {
+                                  ScanPorts scanPorts, String appUids) throws IOException {
         String engine = Paths.get(app.nativeLibraryDir, "libnfqws2_root.so").toString();
-        String operation = recipe == null ? "probe" : scanPorts == null ? "run" : "scan";
+        String operation = recipe == null ? "probe" : scanPorts != null ? "scan" : appUids.isEmpty() ? "run" : "scoped";
         StringBuilder command = new StringBuilder("exec /system/bin/sh -c ").append(quote(script))
                 .append(" igareck-nfq ").append(operation).append(' ')
                 .append(quote(app.sourceDir)).append(' ').append(quote(engine)).append(' ').append(owner);
@@ -167,6 +177,10 @@ final class RootSession {
         if (scanPorts != null) {
             command.append(' ').append(scanPorts.slot).append(' ').append(scanPorts.first)
                     .append(' ').append(scanPorts.last);
+        } else if (!appUids.isEmpty()) {
+            int mark = 0x49000000 | ThreadLocalRandom.current().nextInt(1 << 24);
+            command.append(' ').append(quote(appUids)).append(' ')
+                    .append(String.format(Locale.ROOT, "0x%08x", mark));
         }
         boolean datagrams = !"OFF".equals(quic) || !"D0".equals(discord);
         command.append(' ').append(ports.first).append(' ').append(ports.last)

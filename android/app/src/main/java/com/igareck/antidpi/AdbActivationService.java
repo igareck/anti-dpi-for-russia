@@ -9,6 +9,7 @@ import java.util.concurrent.*;
 /** User-started foreground pairing, including safe cancellation from every state. */
 public final class AdbActivationService extends Service {
  static final String SEARCH="adb.search",PAIR="adb.pair",ACTIVATE="adb.activate",USB="adb.usb",CANCEL="adb.cancel",CODE="pairing_code";
+ static final String ACTIVATE_FROM_NOTIFICATION="adb.activate_from_notification";
  static final String CHANNEL="adb_activation_pairing_v2";private static final int NOTICE=92;
  private final Handler main=new Handler(Looper.getMainLooper());
  private final ExecutorService work=Executors.newSingleThreadExecutor();
@@ -30,7 +31,9 @@ public final class AdbActivationService extends Service {
   PendingIntent open=PendingIntent.getActivity(this,90,new Intent(this,ActivationActivity.class),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
   PendingIntent input=PendingIntent.getForegroundService(this,91,new Intent(this,AdbActivationService.class).setAction(PAIR),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_MUTABLE);
   PendingIntent cancel=PendingIntent.getForegroundService(this,93,new Intent(this,AdbActivationService.class).setAction(CANCEL),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
-  PendingIntent activate=PendingIntent.getForegroundService(this,94,new Intent(this,AdbActivationService.class).setAction(ACTIVATE),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+  PendingIntent activate=BatteryOptimization.shouldOffer(this)
+      ?PendingIntent.getActivity(this,94,new Intent(this,ActivationActivity.class).setAction(ACTIVATE_FROM_NOTIFICATION),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE)
+      :PendingIntent.getForegroundService(this,94,new Intent(this,AdbActivationService.class).setAction(ACTIVATE),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
   boolean busy=operation||EmbeddedAdb.busy();String text=EmbeddedAdb.detail();
   if(pairingRequested&&!busy&&EmbeddedAdb.pairPort()!=0)text="Сервис сопряжения найден. Введи код из открытого окна Android.";
   text=UiLanguage.text(this,text);

@@ -2,7 +2,6 @@
 package com.igareck.antidpi;
 
 import android.Manifest;
-import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.*;
@@ -20,7 +19,9 @@ import android.widget.*;
 import java.io.IOException;
 
 /** Guided one-app wireless ADB activation with notification and manual fallbacks. */
-public final class ActivationActivity extends Activity {
+public final class ActivationActivity extends ModeActivationActivity {
+    private static final String RESET_PORTS = "reset_activation_ports";
+    private static final String RESTART = "restart_network_module";
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ScreenUi ui=new ScreenUi(this);
     private static final long USB_REFRESH_MS=2100;
@@ -97,10 +98,7 @@ public final class ActivationActivity extends Activity {
         TextView localWifi=ui.text("Для сопряжения достаточно подключения к локальной Wi-Fi-сети.",13,ScreenUi.MUTED);
         localWifi.setPadding(ui.dp(16),0,0,0);
         ui.add(steps,localWifi,6);
-        search=ui.button("Начать сопряжение",true,v->{
-            try{savePorts();allowNotificationsIfNeeded();send(AdbActivationService.SEARCH,null,0);}
-            catch(Exception e){ui.toast(e.getMessage());}
-        });
+        search=ui.button("Начать сопряжение",true,v->beginActivation(AdbActivationService.SEARCH));
         ui.add(steps,search,12);
         ui.paragraph(steps,"Затем откройте отладку по Wi-Fi, нажав на кнопку ниже, и там выберите «Сопряжение с помощью кода».");
         ui.add(steps,settingsButton(),9);
@@ -123,7 +121,9 @@ public final class ActivationActivity extends Activity {
         code.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         code.setFilters(new InputFilter[]{new InputFilter.LengthFilter(6)});
         ui.add(manual,code,8);
-        pair=ui.button("Сопрячь и активировать",true,v->pairManually());
+        Object retainedPairCode = getLastNonConfigurationInstance();
+        if (retainedPairCode instanceof String) code.setText((String) retainedPairCode);
+        pair=ui.button("Сопрячь и активировать",true,v->beginActivation(AdbActivationService.PAIR));
         ui.add(manual,pair,10);
         ui.note(manual,"Порт подключения находится на основном экране «Отладка по Wi-Fi» в строке «IP-адрес и порт». В каждое поле порта введите только число после двоеточия.");
         connectPort=ui.field("Порт подключения · автоматически",InputType.TYPE_CLASS_NUMBER);
@@ -131,19 +131,13 @@ public final class ActivationActivity extends Activity {
         String previous=configured==0?"":Integer.toString(configured);
         connectPort.setText(saved==null?previous:saved.getString("connect_port",previous));
         ui.add(manual,connectPort,8);
-        activate=ui.button(ui.t("Активировать сетевой модуль\nвручную","Activate the network module\nmanually"),true,v->{
-            try{savePorts();saveOptions();send(AdbActivationService.ACTIVATE,null,0);}
-            catch(Exception e){ui.toast(e.getMessage());}
-        });
+        activate=ui.button(ui.t("Активировать сетевой модуль\nвручную","Activate the network module\nmanually"),
+            true,v->beginActivation(AdbActivationService.ACTIVATE));
         activate.setMinHeight(ui.dp(82));
         activate.setMinimumHeight(ui.dp(82));
         ui.styleModuleAction(activate,true);
         ui.add(manual,activate,26);
-        ui.add(manual,ui.button("Очистить ручные порты и повторить",v->{
-            pairPort.setText("");connectPort.setText("");
-            EmbeddedAdb.configure(0,0);
-            send(EmbeddedAdb.paired()?AdbActivationService.ACTIVATE:AdbActivationService.SEARCH,null,0);
-        }),0);
+        ui.add(manual,ui.button("Очистить ручные порты и повторить",v->beginActivation(RESET_PORTS)),0);
     }
 
     private void buildStopActions(LinearLayout page){
@@ -179,7 +173,45 @@ public final class ActivationActivity extends Activity {
             if(checked)ServiceRestoration.visible(this);
         });
         autoDebug.setOnCheckedChangeListener((v,checked)->{saveOptions();ServiceRestoration.optionsChanged(this);});
-        usbMode=new UsbModeOptions(ui,this,options,this::restartModule);
+        usbMode=new UsbModeOptions(ui,this,options,()->beginActivation(RESTART));
+    }
+
+    private void beginActivation(String action) {
+        if (!deferForBatteryOffer(action)) completeActivation(action);
+    }
+
+    @Override void completeActivation(String action) {
+        try {
+            switch (action) {
+                case AdbActivationService.SEARCH:
+                    savePorts();
+                    allowNotificationsIfNeeded();
+                    send(action,null,0);
+                    break;
+                case AdbActivationService.PAIR:
+                    pairManually();
+                    break;
+                case AdbActivationService.ACTIVATE:
+                    savePorts();
+                    saveOptions();
+                    send(action,null,0);
+                    break;
+                case AdbActivationService.ACTIVATE_FROM_NOTIFICATION:
+                    send(AdbActivationService.ACTIVATE,null,0);
+                    break;
+                case RESET_PORTS:
+                    pairPort.setText("");
+                    connectPort.setText("");
+                    EmbeddedAdb.configure(0,0);
+                    send(EmbeddedAdb.paired()?AdbActivationService.ACTIVATE:AdbActivationService.SEARCH,null,0);
+                    break;
+                case RESTART:
+                    restartModule();
+                    break;
+            }
+        } catch (Exception error) {
+            ui.toast(error.getMessage());
+        }
     }
 
     private void restartModule(){
@@ -312,8 +344,13 @@ public final class ActivationActivity extends Activity {
         setResult(ready?RESULT_OK:RESULT_CANCELED);
     }
     private String foundPort(int port){return port==0?ui.t("ожидание","waiting"):Integer.toString(port);}
+    @Override public Object onRetainNonConfigurationInstance() {
+        // Keep an in-progress code for rotation, without writing it to the instance-state bundle.
+        return batteryOfferPendingFor(AdbActivationService.PAIR) ? code.getText().toString() : null;
+    }
     @Override protected void onSaveInstanceState(Bundle out){
         super.onSaveInstanceState(out);
+        if (pairPort == null) return;
         out.putString("pair_port",pairPort.getText().toString());
         out.putString("connect_port",connectPort.getText().toString());
     }
@@ -324,6 +361,13 @@ public final class ActivationActivity extends Activity {
         ServiceRestoration.visible(this);
         draw();
         main.postDelayed(refresh,700);
+    }
+    @Override protected void onPostResume(){
+        super.onPostResume();
+        if (!isFinishing() && AdbActivationService.ACTIVATE_FROM_NOTIFICATION.equals(getIntent().getAction())) {
+            getIntent().setAction(null);
+            beginActivation(AdbActivationService.ACTIVATE_FROM_NOTIFICATION);
+        }
     }
     @Override protected void onPause(){main.removeCallbacks(refresh);super.onPause();}
 }

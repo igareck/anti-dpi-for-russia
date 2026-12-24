@@ -152,14 +152,27 @@ final class ScreenUi {
     boolean wide(){return contentWidthDp()>=595&&activity.getResources().getConfiguration().fontScale<=1.3f;}
 
     LinearLayout page(String title){
+        return page(title, true);
+    }
+
+    LinearLayout listPage(String title){
+        return page(title, false);
+    }
+
+    private LinearLayout page(String title, boolean scrollable){
         applyTheme();
-        ScrollView scroll=new ScrollView(activity);
-        scroll.setFillViewport(true);
-        scroll.setClipToPadding(false);
-        scroll.setBackground(dark?darkBackground():new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-            new int[]{0xfffff2f5,0xffeeecfd,0xffe8edff}));
-        fitInsets(scroll);
         FrameLayout frame=new FrameLayout(activity);
+        View root=frame;
+        if(scrollable){
+            ScrollView scroll=new ScrollView(activity);
+            scroll.setFillViewport(true);
+            scroll.setClipToPadding(false);
+            scroll.addView(frame,new ScrollView.LayoutParams(-1,-2));
+            root=scroll;
+        }
+        root.setBackground(dark?darkBackground():new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            new int[]{0xfffff2f5,0xffeeecfd,0xffe8edff}));
+        fitInsets(root);
         LinearLayout body=new LinearLayout(activity){
             @Override protected void onMeasure(int widthSpec,int heightSpec){
                 int width=MeasureSpec.getSize(widthSpec);
@@ -170,10 +183,9 @@ final class ScreenUi {
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(dp(PAGE_SIDE_PADDING_DP),dp(16),dp(PAGE_SIDE_PADDING_DP),dp(24));
         body.setFocusableInTouchMode(true);
-        frame.addView(body,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL));
-        scroll.addView(frame,new ScrollView.LayoutParams(-1,-2));
-        activity.setContentView(scroll);
-        scroll.requestApplyInsets();
+        frame.addView(body,new FrameLayout.LayoutParams(-1,scrollable?-2:-1,Gravity.TOP|Gravity.CENTER_HORIZONTAL));
+        activity.setContentView(root);
+        root.requestApplyInsets();
         if(title!=null){
             activity.setTitle(en(title));
             add(body,center(title,25,ACCENT,true),14);

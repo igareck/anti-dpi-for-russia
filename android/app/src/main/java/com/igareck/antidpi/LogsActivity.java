@@ -43,6 +43,7 @@ public final class LogsActivity extends Activity {
     private TextView traffic,udp;
     private Button checkUpdate, installUpdate;
     private TextView updateStatus;
+    private TextView batteryStatus;
     private AppUpdates updates;
     private SharedPreferences prefs;
     private final Runnable refresh=new Runnable(){
@@ -81,6 +82,7 @@ public final class LogsActivity extends Activity {
         udp=ui.text("",12,ScreenUi.MUTED);ui.add(logs,udp,0);
 
         buildUpdates(page);
+        buildBatteryOptimization(page);
         LinearLayout licenses=ui.card(page);
         ui.add(licenses,ui.center("Лицензии",20,ScreenUi.INK,true),8);
         TextView notices=ui.text(licenseNotice(),13,ScreenUi.INK);
@@ -110,6 +112,38 @@ public final class LogsActivity extends Activity {
         ui.weight(actions, checkUpdate, 1, 0);
         ui.weight(actions, installUpdate, 1, 0);
         ui.add(block, actions, 0);
+    }
+
+    private void buildBatteryOptimization(LinearLayout page) {
+        LinearLayout block = ui.card(page);
+        ui.add(block, ui.center(ui.t("Оптимизация батареи", "Battery optimization"), 20, ScreenUi.INK, true), 4);
+        batteryStatus = ui.center("", 13, ScreenUi.MUTED, false);
+        batteryStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        ui.add(block, batteryStatus, 6);
+
+        CheckBox offer = ui.check(ui.t("Предлагать исключение из оптимизации батареи",
+                "Offer battery optimization exemption"), BatteryOptimization.offerEnabled(this));
+        offer.setOnCheckedChangeListener((view, checked) -> BatteryOptimization.setOfferEnabled(this, checked));
+        ui.add(block, offer, 0);
+        ui.note(block, ui.t(
+                "При активации данной опции приложение Igareck AntiDPI исключается из режима энергосбережения Android, если оно, вдруг, работало. Android применяет исключение после подтверждения системного запроса.",
+                "When this option is enabled, Android can exempt Igareck AntiDPI if battery optimization is active for it. Android applies the exemption after you confirm the system prompt."));
+        Button request = ui.button(ui.t("Запросить исключение вручную", "Request exemption manually"), view -> {
+            if (BatteryOptimization.isExempt(this)) {
+                ui.toast(ui.t("Исключение уже выдано", "Exemption already granted"));
+            } else if (!BatteryOptimization.request(this)) {
+                ui.toast(ui.t("Не удалось открыть запрос Android", "Could not open the Android request"));
+            }
+        });
+        ui.add(block, request, 0);
+        redrawBatteryStatus();
+    }
+
+    private void redrawBatteryStatus() {
+        boolean exempt = BatteryOptimization.isExempt(this);
+        batteryStatus.setText(exempt ? ui.t("Исключение выдано", "Exemption granted")
+                : ui.t("Исключение не выдано", "Exemption not granted"));
+        batteryStatus.setTextColor(ui.color(exempt ? ScreenUi.RUNNING_STATUS : ScreenUi.MUTED));
     }
 
     private void updateNow() {
@@ -242,6 +276,11 @@ public final class LogsActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if (request == BatteryOptimization.REQUEST) {
+            BatteryOptimization.logResult(this);
+            redrawBatteryStatus();
+            return;
+        }
         if (request == INSTALL_PERMISSION) {
             if (getPackageManager().canRequestPackageInstalls()) updates.install();
             return;
@@ -361,7 +400,11 @@ public final class LogsActivity extends Activity {
         }catch(Exception ignored){}
         udp.setText(ui.en(metrics));udp.setVisibility(metrics.isEmpty()?View.GONE:View.VISIBLE);
     }
-    @Override protected void onResume(){super.onResume();handler.post(refresh);}
+    @Override protected void onResume(){
+        super.onResume();
+        redrawBatteryStatus();
+        handler.post(refresh);
+    }
     @Override protected void onPause(){handler.removeCallbacks(refresh);super.onPause();}
     @Override protected void onDestroy(){if(cancellation!=null)cancellation.cancel();super.onDestroy();}
 }

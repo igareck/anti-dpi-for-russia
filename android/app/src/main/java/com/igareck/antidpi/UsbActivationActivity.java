@@ -1,7 +1,6 @@
 /* Copyright (C) 2026 Igor Krauch. SPDX-License-Identifier: GPL-3.0-or-later */
 package com.igareck.antidpi;
 
-import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Typeface;
 import android.os.Build;
@@ -15,8 +14,9 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /** USB setup and live status for the existing activation service. */
-public final class UsbActivationActivity extends Activity {
+public final class UsbActivationActivity extends ModeActivationActivity {
     static final String RESTART_ON_OPEN="restart_module_via_usb";
+    private static final String RESTART="restart_usb";
     private static final String PLATFORM_TOOLS="https://developer.android.com/tools/releases/platform-tools";
     private static final String STEPS="1. Выполните первую команду в первой строке.\n"
         +"Если видите статус «unauthorized», то подтвердите USB-отладку на Android и проверьте снова.\n"
@@ -61,11 +61,7 @@ public final class UsbActivationActivity extends Activity {
         ui.add(instructions,ui.text("Скачайте Android SDK Platform-Tools для своей ОС и распакуйте архив целиком.",14,ScreenUi.INK),16);
         ui.add(instructions,ui.button("Скачать Android SDK Platform-Tools",v->ui.openUrl(PLATFORM_TOOLS)),usbOnly?20:8);
         ui.paragraph(instructions,"Нажмите на кнопку «Запуск через USB», чтобы запустить процесс активации:");
-        launch=ui.button("Запуск через USB",v->{
-            startForegroundService(new Intent(this,AdbActivationService.class).setAction(AdbActivationService.USB));
-            requested=true;
-            launch.setEnabled(false);
-        });
+        launch=ui.button("Запуск через USB",v->beginActivation(AdbActivationService.USB));
         if (usbOnly) {
             LinearLayout launchRow=ui.row();
             ui.weight(launchRow,launch,1,10);
@@ -91,7 +87,7 @@ public final class UsbActivationActivity extends Activity {
         TextView completion=ui.text("Дождитесь в Igareck AntiDPI статуса «Сетевой модуль активен».\nЗатем выберите и запустите стратегию.",14,ScreenUi.INK);
         completion.setTypeface(Typeface.DEFAULT_BOLD);
         ui.add(instructions,completion,24);
-        usbMode=new UsbModeOptions(ui,this,ui.card(page),this::restartModule);
+        usbMode=new UsbModeOptions(ui,this,ui.card(page),()->beginActivation(RESTART));
         ui.back(page,"Вернуться назад");
         if(saved==null&&getIntent().getBooleanExtra(RESTART_ON_OPEN,false))restartModule();
         draw();
@@ -100,6 +96,20 @@ public final class UsbActivationActivity extends Activity {
     private void restartModule(){
         requested=true;
         ProxyService.requestRestart(this,true);
+    }
+
+    private void beginActivation(String action) {
+        if (!deferForBatteryOffer(action)) completeActivation(action);
+    }
+
+    @Override void completeActivation(String action) {
+        if (RESTART.equals(action)) {
+            restartModule();
+        } else if (AdbActivationService.USB.equals(action)) {
+            startForegroundService(new Intent(this, AdbActivationService.class).setAction(action));
+            requested=true;
+            launch.setEnabled(false);
+        }
     }
 
     private void addCommands(LinearLayout parent,String title,String terminal,String intro,UsbCommands commands){

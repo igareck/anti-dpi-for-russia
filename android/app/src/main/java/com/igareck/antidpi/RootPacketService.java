@@ -6,15 +6,21 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.net.ConnectivityManager;
+import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 import java.io.IOException;
+import java.util.Collections;
+import java.util.Map;
+import java.util.TreeSet;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -37,14 +43,17 @@ public final class RootPacketService extends Service implements RootSession.Call
         final Catalogue.Recipe recipe;
         final int mode;
         final String quic, discord;
+        final RootAppSelection apps;
 
-        Request(RootPorts ports, RootPorts udpPorts, Catalogue.Recipe recipe, int mode, String quic, String discord) {
+        Request(RootPorts ports, RootPorts udpPorts, Catalogue.Recipe recipe, int mode, String quic, String discord,
+                RootAppSelection apps) {
             this.ports = ports;
             this.udpPorts = udpPorts;
             this.recipe = recipe;
             this.mode = mode;
             this.quic = quic;
             this.discord = discord;
+            this.apps = apps;
         }
 
     }
@@ -195,6 +204,22 @@ public final class RootPacketService extends Service implements RootSession.Call
     private String selinux = "", error = "";
     private String lastCounterSample = "", loggedCounterSample = "";
     private long nextCounterLogAt;
+    private RootAppSelection apps = RootAppSelection.SYSTEM;
+    private Map<String, Integer> activeAppUids = Collections.emptyMap();
+    private final BroadcastReceiver packagesChanged = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (session == null || !apps.enabled || closing() || intent.getData() == null) return;
+            String name = intent.getData().getSchemeSpecificPart();
+            int uid = intent.getIntExtra(Intent.EXTRA_UID, -1);
+            if (!apps.packages.contains(name) && !activeAppUids.containsValue(uid)) return;
+            if (activeAppUids.equals(apps.resolve(getPackageManager()))) return;
+            // Stop before continuing to use a UID whose package ownership has changed.
+            replacement = null;
+            timeoutRecovery = null;
+            error = "APP_SELECTION_CHANGED";
+            stopSession(STOPPING);
+        }
+    };
 
     @Override public void onCreate() {
         super.onCreate();
@@ -202,6 +227,12 @@ public final class RootPacketService extends Service implements RootSession.Call
         notifications = getSystemService(NotificationManager.class);
         notifications.createNotificationChannel(new NotificationChannel(CHANNEL,
                 language("Системный режим (Root)", "System mode (Root)"), NotificationManager.IMPORTANCE_LOW));
+        IntentFilter packages = new IntentFilter(Intent.ACTION_PACKAGE_REMOVED);
+        packages.addAction(Intent.ACTION_PACKAGE_ADDED);
+        packages.addAction(Intent.ACTION_PACKAGE_CHANGED);
+        packages.addDataScheme("package");
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(packagesChanged, packages, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(packagesChanged, packages);
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
@@ -276,7 +307,8 @@ public final class RootPacketService extends Service implements RootSession.Call
             String udpRange = intent.getStringExtra(UDP_PORTS);
             request = new Request(RootPorts.parse(intent.getStringExtra(PORTS)),
                     udpRange == null ? RootPorts.DEFAULT : RootPorts.parse(udpRange),
-                    nextRecipe, interfaceMode, quicProfile, discordProfile);
+                    nextRecipe, interfaceMode, quicProfile, discordProfile,
+                    activation ? RootAppSelection.SYSTEM : RootAppSelection.read(this));
         } catch (IOException | JSONException | IllegalArgumentException e) {
             AppLog.error("Root configuration", e);
             if (session == null) finish("CONFIG", true);
@@ -287,7 +319,8 @@ public final class RootPacketService extends Service implements RootSession.Call
         } else if (canApply() && (recipe.number != request.recipe.number || mode != request.mode
                 || ports.first != request.ports.first || ports.last != request.ports.last
                 || udpPorts.first != request.udpPorts.first || udpPorts.last != request.udpPorts.last
-                || !quic.equals(request.quic) || !discord.equals(request.discord))) {
+                || !quic.equals(request.quic) || !discord.equals(request.discord)
+                || apps.enabled != request.apps.enabled || !apps.packages.equals(request.apps.packages))) {
             replacement = request;
             stopSession(APPLYING);
         }
@@ -318,7 +351,7 @@ public final class RootPacketService extends Service implements RootSession.Call
     }
 
     private Request currentRequest() {
-        return new Request(ports, udpPorts, recipe, mode, quic, discord);
+        return new Request(ports, udpPorts, recipe, mode, quic, discord, apps);
     }
 
     private void launchWebsiteRun(WebsiteRun run) {
@@ -382,9 +415,21 @@ public final class RootPacketService extends Service implements RootSession.Call
         selinux = error = "";
         lastCounterSample = loggedCounterSample = "";
         nextCounterLogAt = 0;
+        apps = request.apps;
+        activeAppUids = apps.resolve(getPackageManager());
+        if (apps.enabled && activeAppUids.isEmpty()) {
+            finish("APP_SELECTION_EMPTY", true);
+            return;
+        }
+        StringBuilder uids = new StringBuilder();
+        for (int uid : new TreeSet<>(activeAppUids.values())) {
+            if (uids.length() != 0) uids.append(',');
+            uids.append(uid);
+        }
         update(recipe == null ? ACTIVATING : CHECKING, "-", "0");
         notifications.notify(NOTIFICATION, notification());
-        session = new RootSession(getApplicationContext(), ports, udpPorts, recipe, quic, discord, main, this);
+        session = new RootSession(getApplicationContext(), ports, udpPorts, recipe, quic, discord, main, this,
+                uids.toString());
         session.start();
         main.postDelayed(deadline, 30_000);
     }
@@ -402,7 +447,8 @@ public final class RootPacketService extends Service implements RootSession.Call
                 AppLog.line("ROOT_NFQUEUE", "uid=0; SELinux=" + selinux + "; profile=" + recipe.id()
                         + "; recipe_sha256=" + recipe.hash + "; ports=" + ports
                         + "; udp_ports=" + udpPorts + "; quic=" + quic + "; discord=" + discord
-                        + "; avd_compat=" + sender.usesAvdCompatibleTcp());
+                        + "; avd_compat=" + sender.usesAvdCompatibleTcp()
+                        + (apps.enabled ? "; selected_apps=" + activeAppUids.size() : ""));
                 if (!closing()) requestInterface();
             }
         } else if ("PROBE_OK".equals(message) && recipe == null) {
@@ -623,6 +669,7 @@ public final class RootPacketService extends Service implements RootSession.Call
     private String language(String ru, String en) { return UiLanguage.choose(this, ru, en); }
 
     @Override public void onDestroy() {
+        unregisterReceiver(packagesChanged);
         main.removeCallbacks(poll);
         main.removeCallbacks(deadline);
         replacement = null;

@@ -259,7 +259,9 @@ final class AppUpdates {
 
     private void verifyArchive(UpdateRelease candidate) throws Exception {
         int flags = Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
-        PackageInfo archive = packages.getPackageArchiveInfo(staging.getAbsolutePath(), flags);
+        // Older Android archive parsers collect certificates only with GET_SIGNATURES.
+        PackageInfo archive = packages.getPackageArchiveInfo(
+                staging.getAbsolutePath(), flags | PackageManager.GET_SIGNATURES);
         PackageInfo app = installed(flags);
         if (archive == null || !app.packageName.equals(archive.packageName)
                 || code(archive) != candidate.code || code(archive) <= code(app)

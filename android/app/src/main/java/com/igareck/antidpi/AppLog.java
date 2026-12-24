@@ -10,7 +10,7 @@ import java.util.*;
 import java.util.zip.*;
 
 public final class AppLog {
-    public static final String VERSION = "2.1";
+    public static final String VERSION = "2.2";
     private static final Object LOCK = new Object();
     private static final ArrayDeque<String> TAIL = new ArrayDeque<>();
     private static final SimpleDateFormat TIME = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
