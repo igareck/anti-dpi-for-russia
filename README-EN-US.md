@@ -113,7 +113,7 @@ The desktop CLI guides you through each step. Enter the requested `number`, `д�
 
 ㋡
 
-The universal `Igareck_AntiDPI_v2.1_Android_8+_Universal.apk` supports Android 8 and later on `arm64-v8a`, `armeabi-v7a`, and `x86_64`.
+The universal `Igareck_AntiDPI_v2.2_Android_8+_Universal.apk` supports Android 8 and later on `arm64-v8a`, `armeabi-v7a`, and `x86_64`.
 
 **Igareck AntiDPI runs in either Regular mode (with the network module activated) or Root mode.**
 
@@ -123,7 +123,7 @@ The universal `Igareck_AntiDPI_v2.1_Android_8+_Universal.apk` supports Android 8
 
 ### 1. Install the APK
 
-**[Download Android v2.1 (APK)](https://github.com/igareck/anti-dpi-for-russia/releases/tag/v2.1)**
+**[Download Android v2.2 (APK)](https://github.com/igareck/anti-dpi-for-russia/releases/tag/v2.2)**
 
 Open the downloaded APK and confirm installation. If Android asks you to allow installation from this source, grant permission to the app you used to open the APK.
 

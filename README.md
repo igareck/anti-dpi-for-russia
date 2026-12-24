@@ -120,7 +120,7 @@ Tor-мосты после запуска **Igareck AntiDPI**, например, 
 
 ㋡
 
-**Универсальный APK `Igareck_AntiDPI_v2.1_Android_8+_Universal.apk`** подходит для Android 8 и новее на `arm64-v8a`, `armeabi-v7a` и `x86_64`.
+**Универсальный APK `Igareck_AntiDPI_v2.2_Android_8+_Universal.apk`** подходит для Android 8 и новее на `arm64-v8a`, `armeabi-v7a` и `x86_64`.
 
 **Igareck AntiDPI работает в одном из 2-х режимов: Обычный (через активацию Сетевого Модуля) и Root.**
 
@@ -131,7 +131,7 @@ Tor-мосты после запуска **Igareck AntiDPI**, например, 
 
 ### 1. Установите APK
 
-**[Скачайте Android v2.1 (APK)](https://github.com/igareck/anti-dpi-for-russia/releases/tag/v2.1)**
+**[Скачайте Android v2.2 (APK)](https://github.com/igareck/anti-dpi-for-russia/releases/tag/v2.2)**
 
  Откройте загруженный APK на Android и подтвердите установку. Если Android попросит разрешить установку из этого источника, то выдайте разрешение приложению.
 
